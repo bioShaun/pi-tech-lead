@@ -9,6 +9,7 @@ import { hashStatus, workspaceSummaryDigest, describeComparison } from "./eviden
 import { extractReviewRequest } from "./review.ts";
 import { workerReportShapeReminder } from "./report.ts";
 import { emptyTaskUsage } from "./usage.ts";
+import { MISSING_VALIDATION_DEFINITION_REASON } from "./roles.ts";
 
 // Fixture ids are stamped 2026-09-05; pin the store clock so id replacement
 // never depends on the wall clock of the machine running the suite.
@@ -2019,7 +2020,108 @@ function reportT3(taskId, toolCallId) {
 	assert.equal(task.state, "reviewing");
 }
 
-// Issue 13B: cumulative budget status rendering
+// Ticket 14A V5-V11 — bounded cumulative budget and lifecycle behavior.
+function budgetTaskFixture(taskId, cumulativeBudget, usage, role = "worker") {
+	const store = pinnedStore();
+	const task = store.create({ ...specFor(taskId, role), cumulativeBudget });
+	task.usage = usage;
+	return { store, task };
+}
+function boundedBudgetUsage(tokens, costUsd) {
+	const usage = usageFixture(tokens, costUsd);
+	usage.children = [{ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, kind: "worker", pending: false, source: "sync-details", costUsd: 0 }];
+	return usage;
+}
+{
+	const { store, task } = budgetTaskFixture("T-20260908-v5", { tokens: 50_000, costUsd: 0.20 }, boundedBudgetUsage(48_000, 0.19));
+	task.reports.push(reportFor(task.taskId, "old-report"));
+	const input = { task: JSON.stringify(task.spec), usageBudget: { tokens: { hard: 50_000 }, costUsd: { hard: 0.20 } } };
+	const orch = new PlannerOrchestrator({ gitRunner, store });
+	await orch.beginDelegation({ toolCallId: "call-v5", input }, BASE);
+	assert.equal(input.usageBudget.tokens.hard, 2_000);
+	assert.ok(Math.abs(input.usageBudget.costUsd.hard - 0.01) < 1e-9);
+}
+{
+	const { store, task } = budgetTaskFixture("T-20260908-v6", { tokens: 50_000, costUsd: 0.20 }, boundedBudgetUsage(48_000, 0.19));
+	task.reports.push(reportFor(task.taskId, "old-report"));
+	const orch = new PlannerOrchestrator({ gitRunner, store });
+	await orch.beginDelegation({ toolCallId: "call-v6-a", input: { task: JSON.stringify(task.spec) } }, BASE);
+	const blocked = await orch.beginDelegation({ toolCallId: "call-v6-b", input: { task: JSON.stringify(task.spec) } }, BASE);
+	assert.ok(blocked.block);
+	assert.match(blocked.block.reason, /cumulative budget exhausted \(tokens\)/);
+}
+{
+	const { store, task } = budgetTaskFixture("T-20260908-v7", { tokens: 100_000, costUsd: 0.20 }, boundedBudgetUsage(1_000, 0.20));
+	task.reports.push(reportFor(task.taskId, "old-report"));
+	const orch = new PlannerOrchestrator({ gitRunner, store });
+	const blocked = await orch.beginDelegation({ toolCallId: "call-v7", input: { task: JSON.stringify(task.spec) } }, BASE);
+	assert.match(blocked.block?.reason ?? "", /cumulative budget exhausted \(costUsd\)/);
+	assert.equal((blocked.block?.reason ?? "").split(String.fromCharCode(10)).slice(0, 6).join(String.fromCharCode(10)), [
+		`Planner-only guard: task ${task.taskId} cumulative budget exhausted (costUsd).`,
+		"已知消耗: tokens=1000, 费用 $0.2000",
+		"在途预留: tokens=0, 费用 $0.0000",
+		"未知项: tokens 0 项, 费用 0 项",
+		"上限: tokens=100000, 费用 $0.2000",
+		"本次受控启动被拒绝；结束在途子进程或提高 cumulativeBudget 后重试。",
+	].join(String.fromCharCode(10)));
+}
+{
+	const { store, task } = budgetTaskFixture("T-20260908-v9", { tokens: 50_000, costUsd: 0.20 }, boundedBudgetUsage(48_000, 0.19));
+	task.reports.push(reportFor(task.taskId, "old-report"));
+	const orch = new PlannerOrchestrator({ gitRunner, store });
+	await orch.beginDelegation({ toolCallId: "call-v9-a", input: { task: JSON.stringify(task.spec) } }, BASE);
+	await orch.handleSubagentResult(workerResult("call-v9-a", reportFor(task.taskId, "call-v9-a")));
+	const retry = await orch.beginDelegation({ toolCallId: "call-v9-b", input: { task: JSON.stringify(task.spec) } }, BASE);
+	assert.equal(retry.block, undefined);
+}
+{
+	const { store, task } = budgetTaskFixture("T-20260908-v10", { tokens: 1, costUsd: 0.01 }, usageFixture(5_000, 0.50));
+	const orch = new PlannerOrchestrator({ gitRunner, store });
+	const reviewerInput = { agent: "reviewer", task: `Review ${task.taskId}` };
+	const outcome = await orch.beginDelegation({ toolCallId: "call-v10-reviewer", input: reviewerInput }, BASE);
+	assert.equal(outcome.block, undefined);
+	assert.deepEqual(orch.reservations.inFlight(task.taskId), { tokens: 0, costUsd: 0 });
+	const workerOutcome = await orch.beginDelegation({ toolCallId: "call-v10-worker", input: { task: JSON.stringify(task.spec) } }, BASE);
+	assert.match(workerOutcome.block?.reason ?? "", /cumulative budget exhausted/);
+}
+{
+	const before = { usageBudget: { tokens: { hard: 123 }, costUsd: { hard: 0.12 } } };
+	const expectedBefore = JSON.parse(JSON.stringify(before));
+	const input = { ...before, task: JSON.stringify(specFor("T-20260908-v11")) };
+	const orch = new PlannerOrchestrator({ gitRunner, store: pinnedStore() });
+	await orch.beginDelegation({ toolCallId: "call-v11", input }, BASE);
+	assert.deepEqual(input.usageBudget, expectedBefore.usageBudget);
+}
+
+// Ticket 14A V14 — an empty usageBudget object is never written to the payload.
+{
+	const { store, task } = budgetTaskFixture("T-20260908-v14", {}, usageFixture(0, 0));
+	const input = { task: JSON.stringify(task.spec) };
+	const orch = new PlannerOrchestrator({ gitRunner, store });
+	await orch.beginDelegation({ toolCallId: "call-v14", input }, BASE);
+	assert.ok(input.usageBudget === undefined || Object.keys(input.usageBudget).length > 0);
+}
+
+// Ticket 14A V13 — rejected validator launches do not leak reservations.
+{
+	const taskId = "T-20260908-v13";
+	const store = pinnedStore();
+	const task = store.create({ ...specFor(taskId), cumulativeBudget: { tokens: 50_000, costUsd: 0.20 } });
+	task.usage = boundedBudgetUsage(0, 0);
+	const orch = new PlannerOrchestrator({ gitRunner, store });
+	const before = orch.pendingDelegationCount();
+	for (let i = 0; i < 5; i++) {
+		const invalid = { ...task.spec, role: "validator", validation: { required: true } };
+		const outcome = await orch.beginDelegation({ toolCallId: `call-v13-${i}`, input: { agent: "oracle", task: JSON.stringify(invalid) } }, BASE);
+		assert.equal(outcome.block?.reason, MISSING_VALIDATION_DEFINITION_REASON);
+	}
+	assert.equal(orch.pendingDelegationCount(), before);
+	const normal = await orch.beginDelegation({ toolCallId: "call-v13-ok", input: { task: JSON.stringify(task.spec) } }, BASE);
+	assert.equal(normal.block, undefined);
+	await orch.handleSubagentResult(workerResult("call-v13-ok", reportFor(taskId, "call-v13-ok")));
+	assert.equal(orch.pendingDelegationCount(), before);
+}
+
 function statusWithBudget(cumulativeBudget, usage) {
 	const store = pinnedStore();
 	const task = store.create({ ...specFor("T-20260908-budget"), cumulativeBudget });

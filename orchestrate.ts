@@ -94,6 +94,8 @@ import type {
 	WorkerReport,
 } from "./types.ts";
 import { summarizeTaskBudget } from "./usage.ts";
+import { BudgetReservations } from "./reservations.ts";
+import type { ReservationBudget } from "./reservations.ts";
 
 /** Worker output kept as a fallback when a report cannot be parsed at all. */
 const RAW_OUTPUT_FALLBACK_CHARS = 4000;
@@ -500,6 +502,7 @@ export class PlannerOrchestrator {
 	private readonly artifactDirs: () => readonly string[];
 	/** toolCallId -> delegated task + invocation kind. */
 	private readonly delegations = new Map<string, DelegationRecord>();
+	private readonly reservations = new BudgetReservations();
 	/** runIds whose subagent-notify (or sync result) has already been consumed. */
 	private readonly processedRunIds = new Set<string>();
 	/** taskId -> history of all delegations for that task. */
@@ -540,6 +543,28 @@ export class PlannerOrchestrator {
 		this.artifactDirs = deps.artifactDirs ?? (() => []);
 		this.structuredDelegationMode =
 			deps.structuredDelegationMode ?? readStructuredDelegationMode();
+	}
+
+	private endDelegation(toolCallId: string): void {
+		const record = this.delegations.get(toolCallId);
+		this.delegations.delete(toolCallId);
+		if (record) this.reservations.release(record.taskId, toolCallId);
+	}
+
+	private cumulativeBudgetRefusal(taskId: string, budget: ReservationBudget, refusal: { dimension: "tokens" | "costUsd" }): string {
+		const inFlight = this.reservations.inFlight(taskId);
+		const limit = (dimension: "tokens" | "costUsd"): string => {
+			const item = budget[dimension];
+			return item.limit === undefined ? "未设" : dimension === "tokens" ? String(item.limit) : item.limit.toFixed(4);
+		};
+		return [
+			`Planner-only guard: task ${taskId} cumulative budget exhausted (${refusal.dimension}).`,
+			`已知消耗: tokens=${budget.tokens.known}, 费用 $${budget.costUsd.known.toFixed(4)}`,
+			`在途预留: tokens=${inFlight.tokens}, 费用 $${inFlight.costUsd.toFixed(4)}`,
+			`未知项: tokens ${budget.tokens.unknownParts} 项, 费用 ${budget.costUsd.unknownParts} 项`,
+			`上限: tokens=${limit("tokens")}, 费用 $${limit("costUsd")}`,
+			"本次受控启动被拒绝；结束在途子进程或提高 cumulativeBudget 后重试。",
+		].join("\n");
 	}
 
 	pendingDelegationCount(): number {
@@ -593,6 +618,21 @@ export class PlannerOrchestrator {
 	}
 
 	async beginDelegation(
+		event: { toolCallId: string; input?: unknown },
+		baseCwd: string,
+	): Promise<DelegationOutcome> {
+		try {
+			return await this.beginDelegationInner(event, baseCwd);
+		} finally {
+			// Reservations happen before the launch decision. Any path that returns
+			// without recording a delegation must return its reservation as well.
+			if (!this.delegations.has(event.toolCallId)) {
+				this.reservations.releaseByToolCall(event.toolCallId);
+			}
+		}
+	}
+
+	private async beginDelegationInner(
 		event: { toolCallId: string; input?: unknown },
 		baseCwd: string,
 	): Promise<DelegationOutcome> {
@@ -658,6 +698,33 @@ export class PlannerOrchestrator {
 				callerUsageBudget: (input as Record<string, unknown>).usageBudget,
 				taskSpecBudget: spec?.budget,
 			});
+		}
+		const budgetTask = target?.task;
+		const cumulativeBudget = (budgetTask?.spec as unknown as { cumulativeBudget?: unknown } | undefined)?.cumulativeBudget;
+		// Reviewer does not reserve or consume the balance gate; exhausted Tasks must still be closable.
+		if (role !== "reviewer" && budgetTask?.usage && cumulativeBudget && typeof cumulativeBudget === "object") {
+			const budget = summarizeTaskBudget(budgetTask.usage, cumulativeBudget as Parameters<typeof summarizeTaskBudget>[1]);
+			const reservation = this.reservations.reserve(budgetTask.taskId, budget, {
+				toolCallId: event.toolCallId,
+				...(floorLimits?.tokens ? { tokens: floorLimits.tokens.value } : {}),
+				...(floorLimits?.costUsd ? { costUsd: floorLimits.costUsd.value } : {}),
+			});
+			if (reservation.refused) {
+				return { block: { reason: this.cumulativeBudgetRefusal(budgetTask.taskId, budget, reservation.refused) } };
+			}
+			floorLimits = resolveEffectiveLimits({
+				role,
+				reportsCount: budgetTask.reports.length,
+				callerToolBudget: inputRecord.toolBudget,
+				callerUsageBudget: inputRecord.usageBudget,
+				taskSpecBudget: spec?.budget,
+				balanceTokens: reservation.grant?.tokens,
+				balanceCostUsd: reservation.grant?.costUsd,
+			});
+			const usageBudget: Record<string, { hard: number }> = {};
+			if (floorLimits.tokens) usageBudget.tokens = { hard: floorLimits.tokens.value };
+			if (floorLimits.costUsd) usageBudget.costUsd = { hard: floorLimits.costUsd.value };
+			if (Object.keys(usageBudget).length > 0) inputRecord.usageBudget = usageBudget;
 		}
 		const floorSummary = floorLimits ? formatFloorLimitsSummary(floorLimits) : undefined;
 		const oracleConflict = oracleSuiteConflict || inputRecord.__oracleSuiteConflict === true;
@@ -1407,7 +1474,7 @@ export class PlannerOrchestrator {
 		}
 		if (!meta || meta.exitCode === undefined) return false;
 		this.processedRunIds.add(record.runId);
-		this.delegations.delete(toolCallId);
+		this.endDelegation(toolCallId);
 		const task = this.store.get(record.taskId);
 		if (!task) return true;
 		const text = readLargestRunOutput(record.asyncDir, record.runId) ?? "";
@@ -1472,7 +1539,7 @@ export class PlannerOrchestrator {
 					continue;
 				}
 			}
-			this.delegations.delete(toolCallId);
+			this.endDelegation(toolCallId);
 			warnings.push(
 				`Planner-only: this re-delegation supersedes the pending child run ${record.runId ?? toolCallId} for task ${taskId}; a late notice for it will be ignored.`,
 			);
@@ -1598,7 +1665,7 @@ export class PlannerOrchestrator {
 					}],
 				};
 			}
-			this.delegations.delete(event.toolCallId);
+			this.endDelegation(event.toolCallId);
 			const task = this.store.get(delegation.taskId);
 			const firstLine = (text.split(/\r?\n/, 1)[0] ?? "").trim();
 			if (task && !isFinalTaskState(task.state)) {
@@ -1651,7 +1718,7 @@ export class PlannerOrchestrator {
 				}],
 			};
 		}
-		this.delegations.delete(event.toolCallId);
+		this.endDelegation(event.toolCallId);
 		const receiptId = runIdFromReceipt(event);
 		if (receiptId) {
 			this.processedRunIds.add(receiptId);
@@ -1694,7 +1761,7 @@ export class PlannerOrchestrator {
 		for (const found of this.matchAsyncDelegations(parsed)) {
 			const runId = found.record.runId;
 			if (runId) this.processedRunIds.add(runId);
-			this.delegations.delete(found.toolCallId);
+			this.endDelegation(found.toolCallId);
 			const fileText = runId ? readLargestRunOutput(found.record.asyncDir, runId) : undefined;
 			const chosen = fileText ?? parsed.preview;
 
