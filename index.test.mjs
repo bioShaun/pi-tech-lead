@@ -111,7 +111,10 @@ await handlers.get("message_end")({ message: {
 	role: "assistant", id: "msg-budget-session", model: "test-model",
 	usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: 0.04 }, content: "before task",
 } }, ctx);
-const sessionTaskId = "T-20260908-801";
+// The product mints Task ids from the current date (shouldReplaceTaskId), so a
+// hardcoded stamp makes this fixture -- and every later assertion that depends on
+// the placeholder sharing this Task's cwd -- go red the next time midnight passes.
+const sessionTaskId = `T-${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, "0")}${String(new Date().getDate()).padStart(2, "0")}-801`;
 await handlers.get("tool_call")({
 	toolCallId: "call-budget-session",
 	toolName: "subagent",

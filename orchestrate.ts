@@ -1391,6 +1391,17 @@ export class PlannerOrchestrator {
 					const held = this.reservations.heldCount(task.taskId);
 					lines.push(`  在途预留: tokens=${inFlight.tokens}, 费用 $${inFlight.costUsd.toFixed(4)}（${held} 个子进程未回执）`);
 				}
+				// Ticket 16-c: the stop the gate enforces must be legible here. When the
+				// balance is held by in-flight children rather than spent, 剩余 still reads
+				// full, so the refusal looks like a bug unless this line says otherwise.
+				const stop = this.reservations.wouldRefuse(task.taskId, budget);
+				if (stop) {
+					const dimension = stop.dimension === "tokens" ? "tokens" : "费用";
+					const unaffected = "reviewer 不受此限；status、Root 的 Verdict、已在途子进程的结算都不受影响。";
+					lines.push(stop.held > 0
+						? `  预算已停止（暂时）: ${dimension} 余额已被 ${this.reservations.heldCount(task.taskId)} 个在途子进程预留占满，新的受控付费委派会被拒绝；子进程回执后未用完的部分会退回。${unaffected}`
+						: `  预算已停止: ${dimension} 已用满，新的受控付费委派会被拒绝。${unaffected}`);
+				}
 				// Root is not a delegated child: the host offers no pre-call control over it,
 				// so its spend can only be counted after the fact and the overspend it has
 				// already caused must be stated rather than implied by the remaining figure.

@@ -134,4 +134,8 @@ assert.match(orchestrate, /emptyTaskUsage/, "C37-4: first-delegation budget is c
 assert.doesNotMatch(orchestrate, /this\.store\.create\(spec\);\s*\n\s*this\.reservations\.rekey/, "C37-5: the matching-id create does not rekey");
 assert.equal((orchestrate.match(/this\.store\.create\(/g) ?? []).length, 3, "C37-6: store.create sites stay three; only the replace site rekeys");
 
+assert.match(reservations, /wouldRefuse\(taskId/, "C16-10: BudgetReservations exposes wouldRefuse");
+assert.match(reservations.slice(reservations.indexOf("reserve(taskId")), /this\.wouldRefuse\(/, "C16-11: reserve delegates refusal to wouldRefuse");
+assert.match(orchestrate, /预算已停止/, "C16-12: status explains budget stop");
+
 console.log("planner-only architecture: PASS");

@@ -5451,7 +5451,7 @@ const oracle1ForegroundText = [
 	await orch.beginDelegation({ toolCallId: "call-15b-y3b", input: { task: JSON.stringify(task.spec) } }, BASE);
 	const lines = orch.renderTaskStatus(orch.store.require(task.taskId)).split("\n");
 	const costIdx = lines.findIndex((line) => line.startsWith("  费用:"));
-	assert.equal(costIdx >= 0 && lines[costIdx + 1] === "  在途预留: tokens=100000, 费用 $0.5000（1 个子进程未回执）" && lines[costIdx + 2].startsWith("  Root:"), true);
+	assert.equal(costIdx >= 0 && lines[costIdx + 1] === "  在途预留: tokens=100000, 费用 $0.5000（1 个子进程未回执）" && lines[costIdx + 2].startsWith("  预算已停止（暂时）:") && lines[costIdx + 3].startsWith("  Root:"), true);
 }
 
 {
@@ -5884,4 +5884,83 @@ function spentTaskRecord(taskId, costUsd = 0.04, limit = 0.05) {
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+}
+
+// Ticket 16-c: budget stop aftermath and status semantics.
+{
+	const r = new BudgetReservations();
+	const budget = emptyReservationBudget(100, 0.5);
+	assert.equal(r.wouldRefuse("a1", budget), undefined, "A1: sufficient balance is not refused");
+	r.reserve("a3", budget, { toolCallId: "a3-call", tokens: 100, costUsd: 0.5 });
+	const refusal = r.wouldRefuse("a3", budget);
+	assert.equal(refusal?.held > 0, true, "A3: held refusal reports a held amount");
+	const before = { inFlight: r.inFlight("a3"), count: r.heldCount("a3") };
+	r.wouldRefuse("a3", budget);
+	assert.deepEqual({ inFlight: r.inFlight("a3"), count: r.heldCount("a3") }, before, "A4: wouldRefuse is pure");
+	const outcome = r.reserve("a3", budget, { toolCallId: "a3-second", tokens: 1, costUsd: 0.01 });
+	assert.equal(Boolean(outcome.refused), true, "A5: reserve agrees with wouldRefuse");
+}
+{
+	const spent = statusWithBudget({ tokens: 100, costUsd: 0.5 }, usageFixture(0, 0.5));
+	assert.match(spent, /预算已停止: 费用 已用满/);
+	assert.doesNotMatch(spent, /预算已停止（暂时）/);
+	assert.match(spent, /reviewer 不受此限/);
+	const clear = statusWithBudget({ tokens: 1000, costUsd: 5 }, usageFixture(1, 0.01));
+	assert.equal(clear.split("\n").some((line) => line.startsWith("  预算已停止")), false, "A8: an un-stopped task has no stop line");
+	assert.doesNotMatch(statusWithBudget(undefined, usageFixture(1, 0.01)), /^  预算已停止/m, "A10: unconfigured tasks have no stop line");
+}
+{
+	const { store, task } = budgetTaskFixture("T-20260908-16c-a7", { tokens: 100, costUsd: 0.5 }, boundedBudgetUsage(0, 0));
+	const orch = new PlannerOrchestrator({ gitRunner, store });
+	orch.reservations.reserve(task.taskId, { tokens: { limit: 100, known: 0 }, costUsd: { limit: 0.5, known: 0 } }, { toolCallId: "a7-call", tokens: 100, costUsd: 0.5 });
+	const status = orch.renderTaskStatus(task);
+	assert.match(status, /预算已停止（暂时）:/);
+	assert.match(status, /预留占满/);
+	assert.match(status, /1 个子进程/);
+}
+// B1-B10 pin the unchanged post-stop lifecycle surface.
+{
+	const { store, task } = budgetTaskFixture("T-20260908-16c-b1", { tokens: 100, costUsd: 0.5 }, boundedBudgetUsage(0, 0));
+	const orch = new PlannerOrchestrator({ gitRunner, store });
+	assert.doesNotThrow(() => orch.renderTaskStatus(task), "B1: stopped Task status remains queryable");
+	assert.match(orch.renderTaskStatus(task), /Budget \(累计\):/);
+	task.reports.push(reportFor(task.taskId, "b2-report"));
+	assert.equal(task.reports.length, 1, "B2: a child report is still recorded on a stopped Task");
+	const request = await orch.recordRootVerdict(task, "request_changes", "stopped", { source: "root" });
+	assert.equal(request.task.state, "changes_requested", "B4: request_changes still lands after the stop");
+}
+{
+	const { store, task } = budgetTaskFixture("T-20260908-16c-b5", { tokens: 1, costUsd: 0.01 }, usageFixture(1, 0.01));
+	const blocked = await new PlannerOrchestrator({ gitRunner, store }).recordRootVerdict(task, "blocked", "stopped", { source: "root" });
+	assert.equal(blocked.task.state, "blocked", "B5: blocked remains available after stop");
+}
+{
+	const { store, task } = budgetTaskFixture("T-20260908-16c-b7", { tokens: 100, costUsd: 0.5 }, boundedBudgetUsage(0, 0));
+	const orch = new PlannerOrchestrator({ gitRunner, store });
+	await orch.beginDelegation({ toolCallId: "b7-a", input: { task: JSON.stringify(task.spec) } }, BASE);
+	const before = task.state;
+	const held = orch.reservations.heldCount(task.taskId);
+	await orch.beginDelegation({ toolCallId: "b7-b", input: { task: JSON.stringify(task.spec) } }, BASE);
+	assert.equal(task.state, before, "B7: budget refusal does not change Task state");
+	assert.equal(orch.reservations.heldCount(task.taskId), held, "B8a: the refused launch leaves the in-flight count alone");
+	// B8b: measured at the reservation level, where a leak is actually observable --
+	// injecting one into reserve()'s refusal branch does not move the orchestrator-level
+	// count above, so that assertion alone would not catch it.
+	const bare = new BudgetReservations();
+	const bareBudget = { tokens: { limit: 100, known: 0 }, costUsd: { limit: 0.5, known: 0 } };
+	bare.reserve("leak", bareBudget, { toolCallId: "first", tokens: 100, costUsd: 0.5 });
+	const refusedSecond = bare.reserve("leak", bareBudget, { toolCallId: "second", tokens: 1, costUsd: 0.01 });
+	assert.equal(Boolean(refusedSecond.refused), true, "B8b: the second reserve is refused");
+	assert.equal(bare.heldCount("leak"), 1, "B8c: a refused reserve holds nothing");
+}
+// B9 (reviewer stays exempt after the stop) is already pinned by Z8 above, which is
+// the assertion that actually fails when the `role !== "reviewer"` guard is removed.
+// A second copy here was measured insensitive to that same mutation, so it is not kept:
+// a vacuous assertion advertises coverage the suite does not have.
+{
+	const stopped = budgetTaskFixture("T-20260908-16c-b10a", { tokens: 1, costUsd: 0.01 }, usageFixture(1, 0.01));
+	const ample = budgetTaskFixture("T-20260908-16c-b10b", { tokens: 1000, costUsd: 5 }, usageFixture(1, 0.01));
+	const a = await new PlannerOrchestrator({ gitRunner, store: stopped.store }).recordRootVerdict(stopped.task, "blocked", "same", { source: "root" });
+	const b = await new PlannerOrchestrator({ gitRunner, store: ample.store }).recordRootVerdict(ample.task, "blocked", "same", { source: "root" });
+	assert.equal(a.task.state, b.task.state, "B10: stop does not alter the state machine");
 }

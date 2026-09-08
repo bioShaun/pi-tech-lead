@@ -49,7 +49,12 @@ export class BudgetReservations {
 		return this.held.get(taskId)?.size ?? 0;
 	}
 
-	reserve(taskId: string, budget: ReservationBudget, desired: ReservationDesired): ReserveOutcome {
+	/**
+	 * Would a new reservation be refused right now? Pure: reads the held map,
+	 * mutates nothing. reserve() and the status renderer must share this so the
+	 * line the user reads can never drift from the gate that refuses them.
+	 */
+	wouldRefuse(taskId: string, budget: ReservationBudget): ReservationRefusal | undefined {
 		const held = this.inFlight(taskId);
 		const availableTokens = budget.tokens.limit === undefined
 			? undefined
@@ -58,11 +63,24 @@ export class BudgetReservations {
 			? undefined
 			: budget.costUsd.limit - budget.costUsd.known - held.costUsd;
 		if (availableTokens !== undefined && availableTokens <= 0) {
-			return { refused: { dimension: "tokens", available: availableTokens, held: held.tokens, budget: budget.tokens } };
+			return { dimension: "tokens", available: availableTokens, held: held.tokens, budget: budget.tokens };
 		}
 		if (availableCostUsd !== undefined && availableCostUsd <= 0) {
-			return { refused: { dimension: "costUsd", available: availableCostUsd, held: held.costUsd, budget: budget.costUsd } };
+			return { dimension: "costUsd", available: availableCostUsd, held: held.costUsd, budget: budget.costUsd };
 		}
+		return undefined;
+	}
+
+	reserve(taskId: string, budget: ReservationBudget, desired: ReservationDesired): ReserveOutcome {
+		const refused = this.wouldRefuse(taskId, budget);
+		if (refused) return { refused };
+		const held = this.inFlight(taskId);
+		const availableTokens = budget.tokens.limit === undefined
+			? undefined
+			: budget.tokens.limit - budget.tokens.known - held.tokens;
+		const availableCostUsd = budget.costUsd.limit === undefined
+			? undefined
+			: budget.costUsd.limit - budget.costUsd.known - held.costUsd;
 
 		const reservation: HeldReservation = {};
 		const grant: { tokens?: number; costUsd?: number } = {};
