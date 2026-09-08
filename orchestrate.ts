@@ -34,7 +34,7 @@ import {
 	stripDelegationKeys,
 } from "./roles.ts";
 import type { ContextReuseOutcome, DelegationTarget, PrepareRoleDelegationOptions } from "./roles.ts";
-import { formatFloorLimitsSummary, resolveEffectiveLimits } from "./floors.ts";
+import { formatFloorLimitsSummary, loadHostEnforcement, resolveEffectiveLimits } from "./floors.ts";
 import { loadRoleModelPolicy, requestedRoleModel, resolveRoleModel, compareResolvedRoleModel } from "./role-models.ts";
 import type { EffectiveLimits } from "./floors.ts";
 import {
@@ -1248,10 +1248,41 @@ export class PlannerOrchestrator {
 				const overBudget = (dimension.remaining ?? 0) < 0 ? "（已超支）" : "";
 				return `  ${label}: 已用 ${format(dimension.known)} / 上限 ${format(dimension.limit)}，剩余 ${format(dimension.remaining ?? 0)}${unknownNote}，未知项 ${dimension.unknownParts} 项${overBudget}`;
 			};
+			// Ticket 14 clause 6 / ticket 17 clause 1: a configured limit is only a hard
+			// stop where the host actually halts the child. Enforcement is an explicit
+			// operator declaration (default: none), so an undeclared dimension is
+			// reported as post-hoc observation instead of being read as a hard cap.
+			const enforcement = loadHostEnforcement();
+			const enforcementNote = (enforced: boolean): string =>
+				enforced ? "；宿主在上限处强制停止" : "；宿主未强制该维度，仅事后观测";
 			if (!budget.configured) {
 				lines.push(`Budget: 未设累计上限（已知消耗 tokens=${budget.tokens.known}，费用 ${money(budget.costUsd.known)}；未知项 tokens ${budget.tokens.unknownParts} 项、费用 ${budget.costUsd.unknownParts} 项）`);
 			} else {
-				lines.push("Budget (累计):", dimensionLine("tokens", budget.tokens, (value) => String(value)), dimensionLine("费用", budget.costUsd, money));
+				lines.push("Budget (累计):");
+				if (budget.tokens.limit !== undefined) {
+					lines.push(dimensionLine("tokens", budget.tokens, (value) => String(value)) + enforcementNote(enforcement.tokens));
+				} else {
+					lines.push(dimensionLine("tokens", budget.tokens, (value) => String(value)));
+				}
+				if (budget.costUsd.limit !== undefined) {
+					lines.push(dimensionLine("费用", budget.costUsd, money) + enforcementNote(enforcement.costUsd));
+				} else {
+					lines.push(dimensionLine("费用", budget.costUsd, money));
+				}
+				// Root is not a delegated child: the host offers no pre-call control over it,
+				// so its spend can only be counted after the fact and the overspend it has
+				// already caused must be stated rather than implied by the remaining figure.
+				// The overspend below is the TASK's, not necessarily Root's: a child can
+				// blow the limit on its own. It is stated on this line because that is
+				// where the absence of a pre-call stop is disclosed, so the attribution
+				// must be spelled out rather than left to the reader.
+				const overspent: string[] = [];
+				if ((budget.tokens.remaining ?? 0) < 0) overspent.push(`tokens ${-(budget.tokens.remaining ?? 0)}`);
+				if ((budget.costUsd.remaining ?? 0) < 0) overspent.push(`费用 ${money(-(budget.costUsd.remaining ?? 0))}`);
+				lines.push(
+					`  Root: 无预调用控制，Root 自身消耗只能事后计入（已计入 tokens=${budget.byRole.root?.tokens ?? 0}、费用 ${money(budget.byRole.root?.costUsd ?? 0)}）`
+					+ (overspent.length > 0 ? `；本 Task 当前已超额：${overspent.join("、")}` : ""),
+				);
 			}
 			const roles = (Object.entries(budget.byRole) as Array<[string, { calls: number; tokens: number; costUsd: number; costUnknownParts: number }]>)
 				.filter(([, usage]) => usage.calls > 0)

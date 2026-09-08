@@ -72,6 +72,52 @@ function parsePositiveFiniteNumber(
 }
 
 /**
+ * Which cumulative-budget dimensions the HOST actually stops a child process at.
+ *
+ * Default false for both: as of pi-subagents 0.66.0 the only thing proven is
+ * that the host ACCEPTS the `usageBudget` parameter shape (ticket 05 note,
+ * ticket 36 F1). Nothing has ever proven it halts a child at `hard`. Declaring
+ * enforcement is therefore an explicit operator statement, never an inference.
+ * A dimension left undeclared is reported as post-hoc observation only.
+ */
+export interface HostEnforcement {
+	readonly tokens: boolean;
+	readonly costUsd: boolean;
+}
+
+export const HOST_ENFORCEMENT_ENV_VARS = {
+	TOKENS: "PI_PLANNER_ONLY_HOST_ENFORCES_TOKENS",
+	COST_USD: "PI_PLANNER_ONLY_HOST_ENFORCES_COST_USD",
+} as const;
+
+export const DEFAULT_HOST_ENFORCEMENT: HostEnforcement = Object.freeze({
+	tokens: false,
+	costUsd: false,
+});
+
+function readEnforcementFlag(raw: string | undefined, envVar: string, fallback: boolean): boolean {
+	if (raw === undefined) return fallback;
+	const value = raw.trim();
+	if (value === "") {
+		throw new Error(
+			`Host enforcement configuration error: ${envVar} is set but empty; must be 1 or 0.`,
+		);
+	}
+	if (value === "1") return true;
+	if (value === "0") return false;
+	throw new Error(
+		`Host enforcement configuration error: ${envVar}="${raw}" is invalid; must be 1 or 0.`,
+	);
+}
+
+export function loadHostEnforcement(env: NodeJS.ProcessEnv = process.env): HostEnforcement {
+	return Object.freeze({
+		tokens: readEnforcementFlag(env[HOST_ENFORCEMENT_ENV_VARS.TOKENS], HOST_ENFORCEMENT_ENV_VARS.TOKENS, DEFAULT_HOST_ENFORCEMENT.tokens),
+		costUsd: readEnforcementFlag(env[HOST_ENFORCEMENT_ENV_VARS.COST_USD], HOST_ENFORCEMENT_ENV_VARS.COST_USD, DEFAULT_HOST_ENFORCEMENT.costUsd),
+	});
+}
+
+/**
  * Load and validate floor config from environment variables.
  * If any floor env var is set but empty, non-finite, or <= 0, throws an Error.
  */

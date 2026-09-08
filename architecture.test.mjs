@@ -15,6 +15,7 @@ const usage = src("usage.ts");
 const roleModels = src("role-models.ts");
 const orchestrate = src("orchestrate.ts");
 const reservations = src("reservations.ts");
+const floors = src("floors.ts");
 const pkg = JSON.parse(src("package.json"));
 
 // Pi package contract (https://pi.dev/docs — packages.md).
@@ -80,6 +81,8 @@ assert.doesNotMatch(roleModels, /from "\.\/index\.ts"|@earendil-works/);
 assert.equal((orchestrate.match(/this\.delegations\.delete\(/g) ?? []).length, 1, "delegations must converge on one endDelegation delete");
 assert.equal(pkg.files.includes("reservations.ts"), true, "reservations.ts must ship in the package files list");
 assert.doesNotMatch(reservations, /from "\.\/index\.ts"|@earendil-works/);
+assert.match(floors, /export const DEFAULT_HOST_ENFORCEMENT: HostEnforcement = Object\.freeze\(\{\s*tokens: false,\s*costUsd: false,\s*\}\)/, "W15: DEFAULT_HOST_ENFORCEMENT must stay false,false in source");
+assert.doesNotMatch(floors, /from "\.\/index\.ts"|@earendil-works/, "W16: floors.ts must not import the adapter or the Pi host");
 
 // Orchestration records no ledger mutations; the adapter owns capture.
 assert.doesNotMatch(orchestrate, /UsageLedger/);
