@@ -1,1 +1,0 @@
-request-stop: PASS (real plugin/tools/transport/ledger; fake Git and child source; no subprocess)

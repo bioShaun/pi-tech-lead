@@ -1,3 +1,0 @@
-typecheck exit=0
-test:unit exit=0
-test:integration exit=0
