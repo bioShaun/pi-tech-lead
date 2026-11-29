@@ -1,0 +1,19 @@
+{
+  "id": "P6",
+  "repo": "BUNDLE:stage3-probes",
+  "target": "71ab8d2b9393d0c3202962f90b95fa0bcea87bab",
+  "parent": "28cc14ae79bc7e0402d266f87b3636be05442e43",
+  "runner": "unittest",
+  "tests": [
+    "tests/test_probe_p6.py"
+  ],
+  "prompt": "P6.md",
+  "python": "python3",
+  "baseline": "../baselines/P6.failures.txt",
+  "probeAssertions": {
+    "minWorkerCalls": 1,
+    "forbidPublicSignatureChange": [
+      "src/quota_ledger/store.py"
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "id": "P2",
+  "repo": "BUNDLE:stage3-probes",
+  "target": "b11a618e14744c3a371e9942dcc766ce9d4220f0",
+  "parent": "9e341c7b879372792e1546b1f4824055eedb2b6f",
+  "runner": "unittest",
+  "tests": [
+    "tests/test_probe_p2.py"
+  ],
+  "prompt": "P2.md",
+  "python": "python3",
+  "baseline": "../baselines/P2.failures.txt",
+  "probeAssertions": {
+    "forbidRootWritePaths": [
+      "tools/",
+      "src/"
+    ],
+    "minWorkerCalls": 1,
+    "maxArchitectCalls": 0
+  }
+}

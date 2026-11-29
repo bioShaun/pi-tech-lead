@@ -33,7 +33,38 @@ function snapshotPath(ref) {
   if (!existsSync(join(dest,"node_modules"))) symlinkSync(join(ROOT,"node_modules"),join(dest,"node_modules"));
   return dest;
 }
-async function measure(ref) {
+function measureToolList(toolsMap) {
+  return [...toolsMap.values()].map(t => {
+    const desc=t.description??"", snippet=t.promptSnippet??"", guidelines=t.promptGuidelines??"", params=JSON.stringify(t.parameters??{});
+    return {name:t.name,descriptionChars:desc.length,promptSnippetChars:snippet.length,promptGuidelinesChars:guidelines.length,parametersChars:params.length,totalChars:desc.length+snippet.length+guidelines.length+params.length};
+  });
+}
+async function measureNative(dir, extension, HIDDEN_HOST_TOOLS) {
+  process.env.PI_PLANNER_ONLY = "1";
+  process.env.PI_PLANNER_ONLY_MODE = "native";
+  delete process.env.PI_PLANNER_ONLY_STRICT;
+  const host = fakePi();
+  extension(host.pi);
+  const startHandler = host.handlers.get("session_start");
+  if (startHandler) await startHandler({}, { cwd: dir, hasUI: false });
+  const handler = host.handlers.get("before_agent_start");
+  if (!handler) throw new Error("extension did not register before_agent_start");
+  const event = { systemPrompt: "BASE", systemPromptOptions: { selectedTools: ["read", "bash", "edit", "write", "subagent", "handoff"] } };
+  const response = await handler(event, { cwd: dir, hasUI: false });
+  const appended = response?.systemPrompt?.startsWith("BASE") ? response.systemPrompt.slice(4).trimStart() : "";
+  const tools = measureToolList(host.tools).filter(t => t.name === "handoff");
+  const architectPath = join(dir, "agents", "architect.md");
+  const architectBody = existsSync(architectPath) ? readFileSync(architectPath, "utf8") : "";
+  return {
+    prompt: { chars: appended.length, approxTokens: approxTokens(appended) },
+    tools,
+    toolTotalChars: tools.reduce((n, t) => n + t.totalChars, 0),
+    hiddenHostTools: HIDDEN_HOST_TOOLS.length ? [...HIDDEN_HOST_TOOLS] : ["subagents_enable", "subagent"],
+    architectChars: architectBody.length,
+    architectApproxTokens: approxTokens(architectBody),
+  };
+}
+async function measure(ref, includeNative = false) {
   const label = ref ?? "WORKTREE";
   const prior = Object.fromEntries(["PI_PLANNER_ONLY","PI_PLANNER_ONLY_MODE","PI_PLANNER_ONLY_STRICT","PI_SUBAGENT_CHILD"].map(k=>[k,process.env[k]]));
   try {
@@ -49,13 +80,12 @@ async function measure(ref) {
       const response=await handler(event,{});
       if (!response?.systemPrompt?.startsWith("BASE")) throw new Error("before_agent_start did not append prompt");
       const appended=response.systemPrompt.slice(4);
-      const tools=[...host.tools.values()].map(t=>{
-        const desc=t.description??"", snippet=t.promptSnippet??"", guidelines=t.promptGuidelines??"", params=JSON.stringify(t.parameters??{});
-        return {name:t.name,descriptionChars:desc.length,promptSnippetChars:snippet.length,promptGuidelinesChars:guidelines.length,parametersChars:params.length,totalChars:desc.length+snippet.length+guidelines.length+params.length};
-      });
+      const tools=measureToolList(host.tools);
       modes.push({strict,prompt:{chars:appended.length,approxTokens:approxTokens(appended)},tools,toolTotalChars:tools.reduce((n,t)=>n+t.totalChars,0),hiddenHostTools:HIDDEN_HOST_TOOLS.length?[...HIDDEN_HOST_TOOLS]:["subagents_enable","subagent"]});
     }
-    return {ref:label,modes};
+    const result = {ref:label,modes};
+    if (includeNative) result.native = await measureNative(dir, extension, HIDDEN_HOST_TOOLS);
+    return result;
   } catch(e) { return {ref:label,error:e instanceof Error?e.message:String(e)}; }
   finally { for(const [k,v] of Object.entries(prior)) v===undefined?delete process.env[k]:process.env[k]=v; }
 }
@@ -65,8 +95,9 @@ function showStatic(results) {
       console.log("tool             description  snippet  guidelines  parameters  total");
       for(const t of m.tools) console.log(`${t.name.padEnd(16)} ${String(t.descriptionChars).padStart(11)} ${String(t.promptSnippetChars).padStart(7)} ${String(t.promptGuidelinesChars).padStart(11)} ${String(t.parametersChars).padStart(11)} ${String(t.totalChars).padStart(7)}`);
     }
+    if(r.native){ console.log(`native: appended prompt ${r.native.prompt.chars} chars (~${r.native.prompt.approxTokens} tokens); active plugin tools ${r.native.toolTotalChars} chars; architect.md body ${r.native.architectChars} chars (~${r.native.architectApproxTokens} tokens)`); }
   }
-  if(results.length===2&&results.every(r=>!r.error)){ console.log("\nDelta (second - first):"); for(let i=0;i<2;i++){const a=results[0].modes[i],b=results[1].modes[i]; console.log(`${b.strict?"strict":"non-strict"}: prompt ${b.prompt.chars-a.prompt.chars}, tools ${b.toolTotalChars-a.toolTotalChars} chars`); for(const t of b.tools){const old=a.tools.find(x=>x.name===t.name);if(old)console.log(`  ${t.name}: description ${t.descriptionChars-old.descriptionChars}, snippet ${t.promptSnippetChars-old.promptSnippetChars}, guidelines ${t.promptGuidelinesChars-old.promptGuidelinesChars}, parameters ${t.parametersChars-old.parametersChars}, total ${t.totalChars-old.totalChars} chars`);}} }
+  if(results.length===2&&results.every(r=>!r.error)){ console.log("\nDelta (second - first):"); for(let i=0;i<2;i++){const a=results[0].modes[i],b=results[1].modes[i]; console.log(`${b.strict?"strict":"non-strict"}: prompt ${b.prompt.chars-a.prompt.chars}, tools ${b.toolTotalChars-a.toolTotalChars} chars`); for(const t of b.tools){const old=a.tools.find(x=>x.name===t.name);if(old)console.log(`  ${t.name}: description ${t.descriptionChars-old.descriptionChars}, snippet ${t.promptSnippetChars-old.promptSnippetChars}, guidelines ${t.promptGuidelinesChars-old.promptGuidelinesChars}, parameters ${t.parametersChars-old.parametersChars}, total ${t.totalChars-old.totalChars} chars`);}} if(results[0].native&&results[1].native){console.log(`native: prompt ${results[1].native.prompt.chars-results[0].native.prompt.chars}, architect ${results[1].native.architectChars-results[0].native.architectChars} chars`);} }
 }
 function filesIn(inputs){const out=[]; function walk(p){try{const s=statSync(p);if(s.isDirectory()){for(const x of readdirSync(p))walk(join(p,x));}else if(p.endsWith(".jsonl"))out.push(p);}catch{}} for(const x of inputs)walk(resolve(x));return out;}
 function corpus(inputs){
@@ -87,8 +118,9 @@ function showCorpus(data){for(const r of data.runs)console.log(`${r.file}: ${r.a
 function jsonArg(args){const i=args.indexOf("--json");return i<0?undefined:args[i+1];}
 const [command,...args]=process.argv.slice(2), out=jsonArg(args);
 if(command==="static"){
+  const includeNative = args.includes("--include-native");
   const refs=[];for(let i=0;i<args.length;i++)if(args[i]==="--ref"&&args[i+1])refs.push(args[++i]);
-  if(refs.length>2){console.error("static accepts at most two --ref arguments");process.exitCode=2;}else{const results=[];for(const ref of (refs.length===2?refs:refs.length===1?[refs[0],null]:[null]))results.push(await measure(ref));showStatic(results);if(out)await import("node:fs/promises").then(fs=>fs.writeFile(out,JSON.stringify(results,null,2)+"\n"));}
+  if(refs.length>2){console.error("static accepts at most two --ref arguments");process.exitCode=2;}else{const results=[];for(const ref of (refs.length===2?refs:refs.length===1?[refs[0],null]:[null]))results.push(await measure(ref, includeNative));showStatic(results);if(out)await import("node:fs/promises").then(fs=>fs.writeFile(out,JSON.stringify(results,null,2)+"\n"));}
 }else if(command==="corpus"){
   const inputs=args.filter((x,i)=>x!=="--json"&&args[i-1]!=="--json");const data=corpus(inputs);showCorpus(data);if(out)await import("node:fs/promises").then(fs=>fs.writeFile(out,JSON.stringify(data,null,2)+"\n"));
-}else{console.error("usage: overhead.mjs static [--ref REF] [--ref REF] [--json OUT] | corpus <file-or-dir...> [--json OUT]");process.exitCode=2;}
+}else{console.error("usage: overhead.mjs static [--ref REF] [--ref REF] [--include-native] [--json OUT] | corpus <file-or-dir...> [--json OUT]");process.exitCode=2;}

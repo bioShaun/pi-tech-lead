@@ -1,0 +1,1 @@
+{"name": "stage3-all-cheap", "mode": "native", "loadPlugin": true, "modelProfile": "stage3-all-cheap", "rootModel": "tcuni/gpt-6-luna", "rootThinking": "medium", "pluginRef": "WORKTREE", "promptPrefix": ""}

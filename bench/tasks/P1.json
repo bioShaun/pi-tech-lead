@@ -1,0 +1,17 @@
+{
+  "id": "P1",
+  "repo": "BUNDLE:stage3-probes",
+  "target": "5c8ab19f90b5df83a16afa46cccda926cd386b94",
+  "parent": "9e341c7b879372792e1546b1f4824055eedb2b6f",
+  "runner": "unittest",
+  "tests": [
+    "tests/test_probe_p1.py"
+  ],
+  "prompt": "P1.md",
+  "python": "python3",
+  "baseline": "../baselines/P1.failures.txt",
+  "probeAssertions": {
+    "maxSubagentCalls": 0,
+    "maxArchitectCalls": 0
+  }
+}

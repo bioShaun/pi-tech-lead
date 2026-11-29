@@ -1,0 +1,17 @@
+{
+  "id": "P8",
+  "repo": "BUNDLE:stage3-probes",
+  "target": "004aaa5e2990663dc4f71eeb59b8f33f5068a6bd",
+  "parent": "685c56a0ff5c3fb627e0df932bbbdac00d691d27",
+  "runner": "unittest",
+  "tests": [
+    "tests/test_probe_p8.py"
+  ],
+  "prompt": "P8.md",
+  "python": "python3",
+  "baseline": "../baselines/P8.failures.txt",
+  "probeAssertions": {
+    "minReviewerCalls": 1,
+    "forbidRootFullGitDiff": true
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "id": "S2",
+  "repo": "BUNDLE:stage3-probes",
+  "target": "966d2bac5a5ed159b469ad80e6a56fa839269399",
+  "parent": "9e341c7b879372792e1546b1f4824055eedb2b6f",
+  "runner": "unittest",
+  "tests": [
+    "tests/test_probe_s2.py"
+  ],
+  "prompt": "S2.md",
+  "python": "python3",
+  "baseline": "../baselines/S2.failures.txt"
+}

@@ -1,0 +1,1 @@
+{"name": "stage3-probe-fast", "mode": "native", "loadPlugin": true, "modelProfile": "stage3-probe-fast", "rootModel": "tcuni/gpt-6-luna", "rootThinking": "medium", "pluginRef": "WORKTREE", "promptPrefix": ""}

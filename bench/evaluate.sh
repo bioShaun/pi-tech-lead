@@ -10,18 +10,60 @@ TASK_FILE=$ROOT/bench/tasks/$TASK.json
 readarray -t CONFIG < <(python3 - "$TASK_FILE" <<'PY'
 import json,sys
 t=json.load(open(sys.argv[1]))
-for value in (t['python'], t['baseline'], json.dumps(t['tests'])): print(value)
+for value in (t['python'], t['baseline'], json.dumps(t['tests']), t.get('runner', 'pytest')): print(value)
 PY
 )
-PYTHON=${CONFIG[0]} BASELINE=$ROOT/bench/tasks/${CONFIG[1]} TESTS_JSON=${CONFIG[2]}
+PYTHON=${CONFIG[0]} BASELINE=$ROOT/bench/tasks/${CONFIG[1]} TESTS_JSON=${CONFIG[2]} RUNNER=${CONFIG[3]}
+if [[ $PYTHON == python3 ]]; then
+  PYTHON=$(command -v python3)
+fi
 ARM=${ARM:-gold}
 ID=${ID:-$(basename "$OUT_PREFIX")}
 TESTS=(); mapfile -t TESTS < <(python3 -c 'import json,sys; print("\n".join(json.loads(sys.argv[1])))' "$TESTS_JSON")
 cd "$CLONE" || exit 2
 git checkout "$BASE" -- "${TESTS[@]}" 2>/dev/null
-PYTHONPATH=src "$PYTHON" -m pytest "${TESTS[@]}" >"$OUT_PREFIX.eval-target.log" 2>&1; T_EXIT=$?
-IGN=(); for t in "${TESTS[@]}"; do IGN+=(--ignore "$t"); done
-PYTHONPATH=src "$PYTHON" -m pytest "${IGN[@]}" >"$OUT_PREFIX.eval-suite.log" 2>&1; S_EXIT=$?
+
+if [[ $RUNNER == unittest ]]; then
+  run_unittest_targets() {
+    local mode=$1
+    shift
+    PYTHONPATH=src "$PYTHON" -B - "$mode" "$@" <<'PY'
+import io, pathlib, sys, unittest
+
+mode = sys.argv[1]
+targets = sys.argv[2:]
+loader = unittest.TestLoader()
+suite = unittest.TestSuite()
+if mode == 'target':
+    for rel in targets:
+        mod = rel[:-3].replace('/', '.')
+        suite.addTests(loader.loadTestsFromName(mod))
+else:
+    excluded = {str(pathlib.Path(p)) for p in targets}
+    for path in sorted(pathlib.Path('tests').glob('test_*.py')):
+        if str(path) in excluded:
+            continue
+        mod = str(path)[:-3].replace('/', '.')
+        suite.addTests(loader.loadTestsFromName(mod))
+buf = io.StringIO()
+result = unittest.TextTestRunner(stream=buf, verbosity=2).run(suite)
+text = buf.getvalue().replace('\nFAILED (', '\nUNITTEST_FAILED (')
+sys.stdout.write(text)
+for test, _tb in result.failures:
+    print(f'FAILED {test.id()}')
+for test, _tb in result.errors:
+    print(f'ERROR {test.id()}')
+sys.exit(0 if result.wasSuccessful() else 1)
+PY
+  }
+  run_unittest_targets target "${TESTS[@]}" >"$OUT_PREFIX.eval-target.log" 2>&1; T_EXIT=$?
+  run_unittest_targets suite "${TESTS[@]}" >"$OUT_PREFIX.eval-suite.log" 2>&1; S_EXIT=$?
+else
+  PYTHONPATH=src "$PYTHON" -m pytest "${TESTS[@]}" >"$OUT_PREFIX.eval-target.log" 2>&1; T_EXIT=$?
+  IGN=(); for t in "${TESTS[@]}"; do IGN+=(--ignore "$t"); done
+  PYTHONPATH=src "$PYTHON" -m pytest "${IGN[@]}" >"$OUT_PREFIX.eval-suite.log" 2>&1; S_EXIT=$?
+fi
+
 TASK="$TASK" ARM="$ARM" ID="$ID" CLONE="$CLONE" BASE="$BASE" TESTS_JSON="$TESTS_JSON" T_EXIT="$T_EXIT" S_EXIT="$S_EXIT" BASELINE="$BASELINE" OUT_PREFIX="$OUT_PREFIX" python3 - <<'PY'
 import json,os,re,subprocess
 rid=os.environ['ID']; clone=os.environ['CLONE']; base=os.environ['BASE']

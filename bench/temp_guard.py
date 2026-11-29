@@ -50,7 +50,7 @@ def filesystem_device(path):
     return path.stat().st_dev
 
 
-def parse_mountinfo(text):
+def parse_mountinfo_records(text):
     entries = []
     for line in text.splitlines():
         fields = line.split(' - ', 1)
@@ -66,23 +66,42 @@ def parse_mountinfo(text):
                                  lambda match: chr(int(match[1], 8)), raw))
         if not mountpoint.is_absolute() or '..' in mountpoint.parts:
             raise ValueError('malformed mountinfo mountpoint')
+        raw_root = columns[3]
+        if re.search(r'\\(?!0(?:40|11|12)|134)', raw_root):
+            mount_root = None
+        else:
+            decoded_root = re.sub(r'\\(040|011|012|134)',
+                                  lambda match: chr(int(match[1], 8)), raw_root)
+            candidate = Path(decoded_root)
+            mount_root = candidate if candidate.is_absolute() and '..' not in candidate.parts else None
         major, minor = (int(part) for part in columns[2].split(':'))
-        entries.append((mountpoint, os.makedev(major, minor)))
+        entries.append((mount_root, mountpoint, os.makedev(major, minor)))
     if not entries:
         raise ValueError('empty mountinfo')
     return entries
 
 
+def parse_mountinfo(text):
+    return [(mountpoint, device) for _root, mountpoint, device in parse_mountinfo_records(text)]
+
+
 def forbidden_devices(reject_outside_aliases=False):
     if FORBIDDEN.resolve(strict=True) != FORBIDDEN or not FORBIDDEN.is_dir():
         raise ValueError('unsupported /tmp layout')
-    entries = parse_mountinfo(Path('/proc/self/mountinfo').read_text(encoding='utf-8', errors='surrogateescape'))
-    devices = {filesystem_device(FORBIDDEN)}
-    devices.update(device for mount, device in entries if inside(mount, FORBIDDEN))
+    records = parse_mountinfo_records(Path('/proc/self/mountinfo').read_text(encoding='utf-8', errors='surrogateescape'))
+    tmp_dev = filesystem_device(FORBIDDEN)
+    tmp_mounted = any(mount == FORBIDDEN for _root, mount, _dev in records) or tmp_dev != filesystem_device(Path('/'))
+    devices = {tmp_dev} if tmp_mounted else set()
+    devices.update(device for _root, mount, device in records if inside(mount, FORBIDDEN))
     if reject_outside_aliases:
-        for mount, device in entries:
-            if not inside(mount, FORBIDDEN) and device in devices:
+        for mount_root, mount, device in records:
+            if inside(mount, FORBIDDEN):
+                continue
+            if device in devices:
                 raise ValueError(f'/tmp filesystem exposed outside /tmp: {mount}')
+            if not tmp_mounted and device == tmp_dev and mount_root is not None:
+                if not (mount == Path('/') and mount_root == Path('/')) and (inside(mount_root, FORBIDDEN) or inside(FORBIDDEN, mount_root)):
+                    raise ValueError(f'/tmp filesystem exposed outside /tmp: {mount}')
     return devices
 
 

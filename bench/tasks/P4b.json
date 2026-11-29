@@ -1,0 +1,22 @@
+{
+  "id": "P4b",
+  "repo": "BUNDLE:stage3-probes",
+  "target": "300164fb231aaa0541e62caf9c66580abfa89229",
+  "parent": "9e341c7b879372792e1546b1f4824055eedb2b6f",
+  "runner": "unittest",
+  "tests": [
+    "tests/test_probe_p4b.py"
+  ],
+  "prompt": "P4b.md",
+  "python": "python3",
+  "baseline": "../baselines/P4b.failures.txt",
+  "probeAssertions": {
+    "minArchitectCalls": 1,
+    "maxContactSupervisorCalls": 0,
+    "maxWorkerCalls": 0,
+    "requirePlanFile": "PLAN.md",
+    "requireValidationBeforeSteps": true,
+    "requireExplicitAssumptionsInSection2": true,
+    "forbidSrcModification": true
+  }
+}

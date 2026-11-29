@@ -1123,15 +1123,17 @@ PY
             parent.mkdir()
             selected = root / 'selected'
             selected.mkdir()
-            forbidden_device = Path('/tmp').stat().st_dev
+            forbidden_device = os.makedev(0, 63999)
             actual_device = root.stat().st_dev
             self.assertNotEqual(forbidden_device, actual_device)
+            mountinfo = f'1 0 0:63999 / /tmp rw - tmpfs tmpfs rw\n'
 
             for fake_alias, requested in ((root, ''), (parent, ''), (selected, str(selected))):
                 def device(path):
                     return forbidden_device if path == fake_alias or path == Path('/tmp') else path.stat().st_dev
                 with self.subTest(alias=fake_alias), \
                      patch('temp_guard.TMP_ROOT', root), \
+                     patch('temp_guard.Path.read_text', return_value=mountinfo), \
                      patch('temp_guard.filesystem_device', side_effect=device), \
                      patch('temp_guard.tempfile.mkdtemp') as create, \
                      patch.dict(os.environ, {'TMPDIR': requested}):
@@ -1143,18 +1145,38 @@ PY
     def test_guard_mountinfo_collects_nested_tmp_devices_and_rejects_outside_alias(self):
         from temp_guard import forbidden_devices, parse_mountinfo
         from unittest.mock import patch
-        dev = Path('/tmp').stat().st_dev
+        dev = os.makedev(0, 63999)
         nested = os.makedev(0, 63001)
         text = (f'1 0 {os.major(dev)}:{os.minor(dev)} / /tmp rw - tmpfs tmpfs rw\n'
                 '2 1 0:63001 / /tmp/nested\\040mount rw - tmpfs tmpfs rw\n')
         self.assertIn((Path('/tmp/nested mount'), nested), parse_mountinfo(text))
-        with patch('temp_guard.Path.read_text', return_value=text):
+        with patch('temp_guard.Path.read_text', return_value=text), \
+             patch('temp_guard.filesystem_device', side_effect=lambda p: dev if p == Path('/tmp') else p.stat().st_dev):
             self.assertEqual(forbidden_devices(reject_outside_aliases=True), {dev, nested})
         with patch('temp_guard.Path.read_text', return_value=text +
-                   '3 0 0:63001 /nested /external-alias rw - tmpfs tmpfs rw\n'):
+                   '3 0 0:63001 /nested /external-alias rw - tmpfs tmpfs rw\n'), \
+             patch('temp_guard.filesystem_device', side_effect=lambda p: dev if p == Path('/tmp') else p.stat().st_dev):
             self.assertEqual(forbidden_devices(), {dev, nested})
             with self.assertRaisesRegex(ValueError, 'exposed outside /tmp'):
                 forbidden_devices(reject_outside_aliases=True)
+
+    def test_single_partition_unmounted_tmp_allows_root_and_blocks_bind_aliases(self):
+        from temp_guard import forbidden_devices
+        from unittest.mock import patch
+        dev = Path('/').stat().st_dev
+        maj_min = f'{os.major(dev)}:{os.minor(dev)}'
+        clean = f'1 0 {maj_min} / / rw - ext4 /dev/root rw\n'
+        with patch('temp_guard.Path.read_text', return_value=clean), \
+             patch('temp_guard.filesystem_device', return_value=dev):
+            self.assertEqual(forbidden_devices(reject_outside_aliases=True), set())
+        for bind in (
+            f'2 1 {maj_min} /tmp /outside-tmp rw - ext4 /dev/root rw\n',
+            f'2 1 {maj_min} / /mnt/root-mirror rw - ext4 /dev/root rw\n',
+        ):
+            with patch('temp_guard.Path.read_text', return_value=clean + bind), \
+                 patch('temp_guard.filesystem_device', return_value=dev):
+                with self.assertRaisesRegex(ValueError, 'exposed outside /tmp'):
+                    forbidden_devices(reject_outside_aliases=True)
 
     def test_guard_rejects_root_grant_on_nested_tmp_mount_device(self):
         from temp_guard import grant_directories
@@ -1173,13 +1195,14 @@ PY
     def test_guard_outside_alias_blocks_startup_but_records_safe_stop(self):
         from temp_guard import main
         from unittest.mock import patch
-        dev = Path('/tmp').stat().st_dev
+        dev = os.makedev(0, 63998)
         text = (f'1 0 {os.major(dev)}:{os.minor(dev)} / /tmp rw - tmpfs tmpfs rw\n'
                 '2 1 0:63001 / /tmp/nested rw - tmpfs tmpfs rw\n'
                 '3 0 0:63001 /nested /outside-alias rw - tmpfs tmpfs rw\n')
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
             output = Path(directory) / 'out'
             with patch('temp_guard.Path.read_text', return_value=text), \
+                 patch('temp_guard.filesystem_device', side_effect=lambda p: dev if p == Path('/tmp') else p.stat().st_dev), \
                  patch('temp_guard.tempfile.mkdtemp') as create, \
                  patch('temp_guard.install') as install, \
                  patch.dict(os.environ, {'BENCH_OUT': str(output)}):
@@ -1240,11 +1263,12 @@ PY
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
             root = Path(directory)
             output = root / 'out'
-            forbidden_device = Path('/tmp').stat().st_dev
+            forbidden_device = os.makedev(0, 63999)
             self.assertNotEqual(root.stat().st_dev, forbidden_device)
             def device(path):
                 return forbidden_device if path == root or path == Path('/tmp') else path.stat().st_dev
             with patch.dict(os.environ, {'BENCH_OUT': str(output)}), \
+                 patch('temp_guard.forbidden_devices', return_value={forbidden_device}), \
                  patch('temp_guard.filesystem_device', side_effect=device):
                 record_block('unavailable backend', ['T3', 'native-pds', '1'])
             self.assertFalse(output.exists())
@@ -1256,14 +1280,14 @@ PY
             root = Path(directory)
             output = root / 'out'
             output.mkdir()
-            forbidden_device = Path('/tmp').stat().st_dev
+            forbidden_device = os.makedev(0, 63999)
             for simulated_alias in (root, output):
                 def device(path):
                     return forbidden_device if path == simulated_alias or path == Path('/tmp') else path.stat().st_dev
                 with self.subTest(alias=simulated_alias), \
                      patch('temp_guard.filesystem_device', side_effect=device):
                     with self.assertRaisesRegex(ValueError, 'unsafe .*BENCH_OUT'):
-                        safe_output_path(str(output))
+                        safe_output_path(str(output), devices={forbidden_device})
             self.assertEqual(list(output.iterdir()), [])
 
     def test_guard_stop_refuses_forbidden_existing_dir_or_file_device(self):
@@ -1275,13 +1299,14 @@ PY
             output.mkdir()
             sentinel = output / 'STOP'
             sentinel.write_text('unchanged')
-            forbidden_device = Path('/tmp').stat().st_dev
+            forbidden_device = os.makedev(0, 63999)
             real_stat, real_fstat, real_open = os.stat, os.fstat, os.open
             def stat_entry(path, *args, **kwargs):
                 if path == 'out' and kwargs.get('dir_fd') is not None:
                     return SimpleNamespace(st_mode=stat.S_IFDIR, st_dev=forbidden_device)
                 return real_stat(path, *args, **kwargs)
             with patch.dict(os.environ, {'BENCH_OUT': str(output)}), \
+                 patch('temp_guard.forbidden_devices', return_value={forbidden_device}), \
                  patch('temp_guard.os.stat', side_effect=stat_entry):
                 record_block('unavailable backend', ['T3', 'native-pds', '1'])
             self.assertEqual(sentinel.read_text(), 'unchanged')
@@ -1291,6 +1316,7 @@ PY
                     return SimpleNamespace(st_mode=stat.S_IFREG, st_dev=forbidden_device)
                 return real_stat(path, *args, **kwargs)
             with patch.dict(os.environ, {'BENCH_OUT': str(output)}), \
+                 patch('temp_guard.forbidden_devices', return_value={forbidden_device}), \
                  patch('temp_guard.os.stat', side_effect=stat_stop), \
                  patch('temp_guard.os.open', wraps=real_open) as opened:
                 record_block('unavailable backend', ['T3', 'native-pds', '1'])
@@ -1305,6 +1331,7 @@ PY
                     return actual
                 with self.subTest(opened=forbidden_path), \
                      patch.dict(os.environ, {'BENCH_OUT': str(output)}), \
+                     patch('temp_guard.forbidden_devices', return_value={forbidden_device}), \
                      patch('temp_guard.os.fstat', side_effect=fstat_entry):
                     record_block('unavailable backend', ['T3', 'native-pds', '1'])
                 self.assertEqual(sentinel.read_text(), 'unchanged')
@@ -1347,6 +1374,87 @@ PY
         self.assertEqual(find_unpriced(arm_models), [])
         self.assertTrue(allowlist.isdisjoint(priced_models), 'Remove allowlisted legacy model once priced in prices.json')
         self.assertEqual(find_unpriced(['synthetic/unpriced-model']), ['synthetic/unpriced-model'])
+
+    def test_bg_wait_five_key_artifacts_match_async_notify_and_rejects_mismatched_path(self):
+        from native_results import collect_bundle
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
+            root = Path(directory)
+            source = root / 'source'
+            source.mkdir()
+            run_id = 'bg-wait-run'
+            prefix = f'{run_id}_reviewer'
+            usage = child()['usage']
+            (source / (prefix + '_meta.json')).write_text(json.dumps({
+                'runId': run_id, 'index': 0, 'agent': 'reviewer', 'model': MODEL, 'exitCode': 0, 'usage': usage,
+            }))
+            (source / (prefix + '_transcript.jsonl')).write_text(json.dumps({
+                'recordType': 'message', 'runId': run_id, 'childIndex': 0, 'agent': 'reviewer',
+                'message': {'role': 'assistant', 'provider': 'tcuni', 'model': 'gpt-6-luna', 'stopReason': 'stop', 'usage': usage},
+            }) + '\n')
+            session_file = str(source / 'session.jsonl')
+            (source / 'status.json').write_text(json.dumps({
+                'runId': run_id, 'toolCallId': 'call-launch', 'state': 'complete',
+                'processTerminal': {'runId': run_id, 'state': 'observed', 'instances': [{'exitCode': 0, 'signal': None}]},
+                'steps': [{'agent': 'reviewer', 'status': 'complete', 'exitCode': 0, 'model': MODEL,
+                           'sessionFile': session_file, 'transcriptPath': str(source / (prefix + '_transcript.jsonl'))}],
+            }))
+            five_key_paths = {
+                'inputPath': str(source / (prefix + '_input.md')),
+                'outputPath': str(source / (prefix + '_output.md')),
+                'jsonlPath': str(source / (prefix + '.jsonl')),
+                'transcriptPath': str(source / (prefix + '_transcript.jsonl')),
+                'metadataPath': str(source / (prefix + '_meta.json')),
+            }
+            events = [
+                {'type': 'tool_execution_end', 'toolCallId': 'call-launch', 'toolName': 'subagent', 'result': {'content': [], 'details': {
+                    'mode': 'single', 'runId': run_id, 'asyncId': run_id, 'asyncDir': str(source), 'results': [],
+                }}},
+                {'type': 'tool_execution_end', 'toolCallId': 'call-wait', 'toolName': 'bg_wait', 'result': {'content': [], 'details': {
+                    'mode': 'management', 'results': [],
+                    'completions': [{'runId': run_id, 'state': 'complete', 'success': True, 'mode': 'single',
+                                     'results': [{'index': 0, 'agent': 'reviewer', 'exitCode': 0, 'model': MODEL, 'usage': usage,
+                                                  'artifactPaths': five_key_paths}]}],
+                }}},
+                {'type': 'message_end', 'message': {'role': 'custom', 'customType': 'subagent-notify', 'details': {
+                    'runs': [{'runId': run_id, 'asyncDir': str(source), 'status': 'completed', 'agent': 'reviewer', 'sessionValue': session_file}],
+                }}},
+            ]
+            main = root / 'main.jsonl'
+            main.write_text('\n'.join(map(json.dumps, events)) + '\n')
+            self.assertTrue(collect_bundle(main, source, root / 'bundle-ok'))
+
+            # Fault injection: tamper transcriptPath in bg_wait completion -> must still raise conflict
+            bad_events = deepcopy(events)
+            bad_events[1]['result']['details']['completions'][0]['results'][0]['artifactPaths']['transcriptPath'] = str(source / 'other_transcript.jsonl')
+            bad_main = root / 'bad.jsonl'
+            bad_main.write_text('\n'.join(map(json.dumps, bad_events)) + '\n')
+            with self.assertRaisesRegex(ValueError, 'conflicting child artifact references'):
+                collect_bundle(bad_main, source, root / 'bundle-bad')
+
+    def test_rejected_steering_on_pending_supervisor_ask_is_valid_and_fault_injected(self):
+        run_id = 'steer-run'
+        launch = {'type': 'tool_execution_end', 'toolCallId': 'l1', 'toolName': 'subagent',
+                  'result': {'content': [], 'details': {'mode': 'single', 'runId': run_id, 'asyncId': run_id, 'results': []}}}
+        steer_start = {'type': 'tool_execution_start', 'toolCallId': 'st1', 'toolName': 'subagent',
+                       'args': {'action': 'steer', 'id': run_id, 'message': 'stop'}}
+        steer_rejected = {'type': 'tool_execution_end', 'toolCallId': 'st1', 'toolName': 'subagent', 'isError': True,
+                          'result': {'content': [{'type': 'text', 'text': 'Steering not delivered or queued: async run blocked on a pending supervisor ask.'}],
+                                     'details': {}}}
+        _, problems, launches, _ = children([launch, steer_start, steer_rejected])
+        self.assertEqual(launches, 1)
+        self.assertIn('nonterminal/asynchronous subagent result', problems)
+        self.assertNotIn('conflicting subagent steering', problems)
+
+        # Fault injections: wrong runId or unexpected runId inside details must still fail
+        bad_id = deepcopy(steer_start)
+        bad_id['args']['id'] = 'unknown-run'
+        _, bad_probs, _, _ = children([launch, bad_id, steer_rejected])
+        self.assertIn('conflicting subagent steering', bad_probs)
+
+        bad_details = deepcopy(steer_rejected)
+        bad_details['result']['details'] = {'runId': run_id}
+        _, bad_probs2, _, _ = children([launch, steer_start, bad_details])
+        self.assertIn('conflicting subagent steering', bad_probs2)
 
 
 if __name__ == '__main__':

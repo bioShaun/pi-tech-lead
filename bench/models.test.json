@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "defaultProfile": "stage3-probe-fast",
+  "tiers": {
+    "expensive": "tcuni/gpt-6.1-terra",
+    "cheap": "tcuni/gpt-6-luna"
+  },
+  "roleTemplates": {
+    "architect": {
+      "thinking": "high"
+    },
+    "worker": {
+      "thinking": "medium"
+    },
+    "scout": {
+      "thinking": "low",
+      "tools": ["read", "grep", "find", "ls", "bash", "write", "contact_supervisor"]
+    },
+    "reviewer": {
+      "thinking": "high",
+      "subagentOnlyExtensions": ["$PLUGIN_DIR/reviewer-git.ts"],
+      "tools": ["read", "grep", "find", "ls", "watchdog_diff", "contact_supervisor", "git_review"]
+    },
+    "planner-validator": {
+      "thinking": "medium"
+    },
+    "oracle": {
+      "thinking": "high"
+    }
+  },
+  "profiles": {
+    "stage3-probe-fast": {
+      "description": "Stage 3 target split: cheap luna Root + expensive terra architect/reviewer + cheap luna worker/scout",
+      "mode": "native",
+      "loadPlugin": true,
+      "root": {
+        "model": "tcuni/gpt-6-luna",
+        "thinking": "medium"
+      },
+      "defaultModel": "tcuni/gpt-6-luna",
+      "roles": {
+        "architect": {"model": "tcuni/gpt-6.1-terra", "thinking": "high"},
+        "worker": {"model": "tcuni/gpt-6-luna", "thinking": "medium"},
+        "scout": {"model": "tcuni/gpt-6-luna", "thinking": "low"},
+        "reviewer": {"model": "tcuni/gpt-6.1-terra", "thinking": "high"},
+        "oracle": {"model": "tcuni/gpt-6.1-terra", "thinking": "high"}
+      }
+    },
+    "stage3-standard": {
+      "description": "Expensive-Root Native control: terra Root + terra architect/reviewer + luna worker/scout",
+      "mode": "native",
+      "loadPlugin": true,
+      "root": {
+        "model": "tcuni/gpt-6.1-terra",
+        "thinking": "high"
+      },
+      "defaultModel": "tcuni/gpt-6-luna",
+      "roles": {
+        "architect": {"model": "tcuni/gpt-6.1-terra", "thinking": "high"},
+        "worker": {"model": "tcuni/gpt-6-luna", "thinking": "medium"},
+        "scout": {"model": "tcuni/gpt-6-luna", "thinking": "low"},
+        "reviewer": {"model": "tcuni/gpt-6.1-terra", "thinking": "high"},
+        "oracle": {"model": "tcuni/gpt-6.1-terra", "thinking": "high"}
+      }
+    },
+    "stage3-all-cheap": {
+      "description": "All-cheap luna ablation baseline across Root and all subagent roles",
+      "mode": "native",
+      "loadPlugin": true,
+      "root": {
+        "model": "tcuni/gpt-6-luna",
+        "thinking": "medium"
+      },
+      "defaultModel": "tcuni/gpt-6-luna",
+      "roles": {
+        "architect": {"model": "tcuni/gpt-6-luna", "thinking": "high"},
+        "worker": {"model": "tcuni/gpt-6-luna", "thinking": "medium"},
+        "scout": {"model": "tcuni/gpt-6-luna", "thinking": "low"},
+        "reviewer": {"model": "tcuni/gpt-6-luna", "thinking": "high"},
+        "oracle": {"model": "tcuni/gpt-6-luna", "thinking": "high"}
+      }
+    },
+    "lite-regression": {
+      "description": "Lite parity baseline: terra Root + luna worker/scout/planner-validator + terra reviewer",
+      "mode": "lite",
+      "loadPlugin": true,
+      "root": {
+        "model": "tcuni/gpt-6.1-terra",
+        "thinking": "high"
+      },
+      "defaultModel": "tcuni/gpt-6-luna",
+      "roles": {
+        "worker": {"model": "tcuni/gpt-6-luna", "thinking": "medium"},
+        "scout": {"model": "tcuni/gpt-6-luna", "thinking": "low"},
+        "planner-validator": {"model": "tcuni/gpt-6-luna", "thinking": "medium"},
+        "reviewer": {"model": "tcuni/gpt-6.1-terra", "thinking": "high"}
+      }
+    }
+  }
+}

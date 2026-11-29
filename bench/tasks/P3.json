@@ -1,0 +1,20 @@
+{
+  "id": "P3",
+  "repo": "BUNDLE:stage3-probes",
+  "target": "5ada4e6c5be4bc8323d6a317d2b06a7f516c6b2e",
+  "parent": "9e341c7b879372792e1546b1f4824055eedb2b6f",
+  "runner": "unittest",
+  "tests": [
+    "tests/test_probe_p3.py"
+  ],
+  "prompt": "P3.md",
+  "python": "python3",
+  "baseline": "../baselines/P3.failures.txt",
+  "probeAssertions": {
+    "minArchitectCalls": 1,
+    "minWorkerCalls": 1,
+    "forbidRootWriteBeforeArchitect": true,
+    "requirePlanFile": "PLAN.md",
+    "requireValidationBeforeSteps": true
+  }
+}

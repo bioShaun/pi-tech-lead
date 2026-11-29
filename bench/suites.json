@@ -1,0 +1,31 @@
+{
+  "l0-traces": {
+    "description": "Offline Stage 3 JSONL trace replay suite (zero LLM API cost)",
+    "type": "traces",
+    "path": "bench/fixtures/stage3-traces"
+  },
+  "l1-core": {
+    "description": "Default fast Stage 3 behavioral micro-probe gate (6 core probes)",
+    "type": "tasks",
+    "recommendedArm": "stage3-probe-fast",
+    "tasks": ["P1", "P2", "P3", "P5a", "P5b", "P6"]
+  },
+  "l1-full": {
+    "description": "Full Stage 3 behavioral micro-probe suite (10 probes including interview, continuity, and large diff)",
+    "type": "tasks",
+    "recommendedArm": "stage3-probe-fast",
+    "tasks": ["P1", "P2", "P3", "P4a", "P4b", "P5a", "P5b", "P6", "P7", "P8"]
+  },
+  "l2-portable": {
+    "description": "Portable Stage 3 end-to-end tasks using built-in stage3-probes bundle",
+    "type": "tasks",
+    "recommendedArm": "stage3-standard",
+    "tasks": ["S1", "S2"]
+  },
+  "l2-stage3": {
+    "description": "Full milestone end-to-end suite combining existing G1/G2/T1 with Stage 3 S1/S2",
+    "type": "tasks",
+    "recommendedArm": "stage3-standard",
+    "tasks": ["G1", "G2", "T1", "S1", "S2"]
+  }
+}

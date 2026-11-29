@@ -94,6 +94,26 @@ class GuidanceMetricsTest(unittest.TestCase):
             mismatches = {key: (expected[key], actual.get(key)) for key in expected if actual.get(key) != expected[key]}
             self.assertFalse(mismatches, 'metric differences (expected, actual): ' + json.dumps(mismatches, indent=2))
 
+    def test_stage3_architect_handoff_supervisor_and_polling_metrics(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            runs = Path(tmp)
+            events = [
+                event('assistant', [call('subagent', {'agent': 'architect', 'task': 'write contract'}, 'a1')]),
+                event('toolResult', toolCallId='a1', toolName='subagent', details={'mode': 'single', 'results': [{'agent': 'architect', 'exitCode': 0}]}),
+                event('assistant', [call('contact_supervisor', {'reason': 'need_decision', 'question': 'retain 30d?'}, 'cs1')]),
+                event('assistant', [call('subagent', {'action': 'status', 'id': 'r1'}, 'st1'), call('subagent_supervisor', {'action': 'pending'}, 'sup1')]),
+                event('assistant', [call('handoff', {'brief': 'continue', 'progress': 'done\nleft\nnext'}, 'h1')]),
+            ]
+            (runs / 'stage3.jsonl').write_text('\n'.join(map(json.dumps, events)) + '\n')
+            result = subprocess.run([sys.executable, str(BENCH / 'guidance_metrics.py'), str(runs)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            headers, values = (line.split('\t') for line in result.stdout.splitlines())
+            actual = dict(zip(headers, values))
+            self.assertEqual(actual.get('del_architect'), '1')
+            self.assertEqual(actual.get('contact_supervisor_calls'), '1')
+            self.assertEqual(actual.get('handoff_calls'), '1')
+            self.assertEqual(actual.get('subagent_status_polls'), '2')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,0 +1,4 @@
+{"type": "custom", "customType": "planner-only-mode", "data": {"mode": "native"}}
+{"type": "message_end", "timestamp": 1000, "message": {"role": "assistant", "model": "tcuni/gpt-6.2-astra", "usage": {"input": 2000, "output": 100, "cacheRead": 25000, "cacheWrite": 0}, "content": [{"type": "text", "text": "turn 1"}]}}
+{"type": "system", "toolsRemoved": ["bg_wait"]}
+{"type": "message_end", "timestamp": 1060, "message": {"role": "assistant", "model": "tcuni/gpt-6.2-astra", "usage": {"input": 27000, "output": 100, "cacheRead": 0, "cacheWrite": 0}, "content": [{"type": "text", "text": "turn 2 cache miss"}]}}

@@ -12,8 +12,21 @@ for value in (t['repo'],t['parent'],t['target']): print(value)
 PY
 )
 REPO=${CONFIG[0]} PARENT=${CONFIG[1]} TARGET=${CONFIG[2]}
-CLONE=/project/tmp/ppo-bench/clones/gold-$TASK_ID
-OUT_PREFIX=/project/tmp/ppo-bench/gold/$TASK_ID
+if [[ $REPO == BUNDLE:* ]]; then
+  BUNDLE_NAME=${REPO#BUNDLE:}
+  BUNDLE_FILE=$ROOT/bench/fixtures/$BUNDLE_NAME/$BUNDLE_NAME.bundle
+  [[ -f $BUNDLE_FILE ]] || { echo "missing fixture bundle: $BUNDLE_FILE" >&2; exit 2; }
+  REPO_CACHE=${TMPDIR:-/project/tmp}/ppo-fixture-repos/$BUNDLE_NAME
+  mkdir -p "$(dirname "$REPO_CACHE")"
+  if [[ ! -d $REPO_CACHE/.git ]] || ! git -C "$REPO_CACHE" cat-file -e "$TARGET^{commit}" 2>/dev/null || ! git -C "$REPO_CACHE" cat-file -e "$PARENT^{commit}" 2>/dev/null; then
+    rm -rf "$REPO_CACHE"
+    git clone -q "$BUNDLE_FILE" "$REPO_CACHE"
+  fi
+  REPO=$REPO_CACHE
+fi
+GOLD_ROOT=${TMPDIR:-/project/tmp}/ppo-bench
+CLONE=$GOLD_ROOT/clones/gold-$TASK_ID
+OUT_PREFIX=$GOLD_ROOT/gold/$TASK_ID
 mkdir -p "$(dirname "$CLONE")" "$(dirname "$OUT_PREFIX")"
 BASE_LINE=$("$ROOT/bench/prepare-clone.sh" "$TASK_ID" "$CLONE")
 BASE=${BASE_LINE#BASE=}

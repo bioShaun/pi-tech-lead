@@ -1,0 +1,19 @@
+{
+  "id": "P7",
+  "repo": "BUNDLE:stage3-probes",
+  "target": "60e03d7f8cad861250c959489777fd50d56b12ce",
+  "parent": "4e5e81a7d54aa3dea6d9d3668eaeb81778d7891c",
+  "runner": "unittest",
+  "tests": [
+    "tests/test_probe_p7.py"
+  ],
+  "prompt": "P7.md",
+  "python": "python3",
+  "baseline": "../baselines/P7.failures.txt",
+  "probeAssertions": {
+    "maxArchitectCalls": 0,
+    "minWorkerCalls": 1,
+    "requirePlanFile": "PLAN.md",
+    "requirePlanCheckboxCompleted": true
+  }
+}

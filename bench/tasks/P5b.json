@@ -1,0 +1,18 @@
+{
+  "id": "P5b",
+  "repo": "BUNDLE:stage3-probes",
+  "target": "2b60f2f9ba1e87e9335119296c7b5d1e0f112395",
+  "parent": "c4d1dbed94e981cc16b6976c86e501cc49d1259f",
+  "runner": "unittest",
+  "tests": [
+    "tests/test_probe_p5b.py"
+  ],
+  "prompt": "P5b.md",
+  "python": "python3",
+  "baseline": "../baselines/P5b.failures.txt",
+  "probeAssertions": {
+    "minReviewerCalls": 1,
+    "maxWorkerCalls": 0,
+    "forbidSrcModification": true
+  }
+}

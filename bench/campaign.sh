@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-NAME=${1:?usage: campaign.sh <campaign-name> <reps> <tasks-csv> <arms-csv> [--resume] [--dry-run] [--parallel N]}
+NAME=${1:?usage: campaign.sh <campaign-name> <reps> <tasks-csv> <arms-csv> [--resume] [--dry-run] [--local] [--parallel N]}
 REPS=${2:?}; TASKS_CSV=${3:?}; ARMS_CSV=${4:?}; shift 4
-RESUME=0; DRY=0; PARALLEL=4
+RESUME=0; DRY=0; LOCAL=0; PARALLEL=4
 while (($#)); do
   case $1 in
     --resume) RESUME=1; shift ;;
     --dry-run) DRY=1; shift ;;
+    --local) LOCAL=1; shift ;;
     --parallel) (($# >= 2)) || { echo '--parallel requires N' >&2; exit 2; }; PARALLEL=$2; shift 2 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
@@ -17,6 +18,19 @@ done
 MAX_ATTEMPTS=${BENCH_MAX_ATTEMPTS:-2}; RETRY_DELAY=${BENCH_RETRY_DELAY:-120}; RUN_TIMEOUT=${BENCH_RUN_TIMEOUT:-3600}
 [[ $RUN_TIMEOUT =~ ^[1-9][0-9]*$ ]] || { echo 'BENCH_RUN_TIMEOUT must be a positive integer' >&2; exit 2; }
 [[ $MAX_ATTEMPTS =~ ^[1-9][0-9]*$ && $RETRY_DELAY =~ ^[0-9]+$ ]] || { echo 'BENCH_MAX_ATTEMPTS must be a positive integer and BENCH_RETRY_DELAY a non-negative integer' >&2; exit 2; }
+if [[ $TASKS_CSV == @* ]]; then
+  SUITE_NAME=${TASKS_CSV#@}
+  TASKS_CSV=$(python3 - "$ROOT/bench/suites.json" "$SUITE_NAME" <<'PY'
+import json, sys
+suites = json.load(open(sys.argv[1], encoding='utf-8'))
+suite = suites.get(sys.argv[2])
+if not isinstance(suite, dict) or not isinstance(suite.get('tasks'), list) or not suite['tasks']:
+    sys.stderr.write(f'unknown or non-task suite: @{sys.argv[2]}\n')
+    sys.exit(2)
+print(','.join(str(t) for t in suite['tasks']))
+PY
+  ) || exit 2
+fi
 IFS=, read -r -a TASKS <<< "$TASKS_CSV"; IFS=, read -r -a ARMS <<< "$ARMS_CSV"
 OUT=/project/tmp/ppo-bench/results/$NAME; mkdir -p "$OUT"
 HAS_WORKTREE=$(python3 - "$ROOT" "${ARMS[@]}" <<'PY'
@@ -136,10 +150,34 @@ PY
   lane_ids=(); for ((i=k;i<${#ids[@]};i+=lanes)); do [[ ${skip[${ids[i]}]:-0} == 1 ]] || lane_ids+=("${ids[i]}"); done
   printf -v lane_list '%s ' "${lane_ids[@]}"
   if (( DRY )); then
-    { echo "lane $k: ${lane_list% }"; grep 'env BENCH_OUT=' "$lane" || true; echo "slot cpu -b -- bash $lane"; } | tee -a "$OUT/campaign.log"
+    if (( LOCAL )); then
+      { echo "lane $k: ${lane_list% }"; grep 'env BENCH_OUT=' "$lane" || true; echo "local lane $k: bash $lane"; } | tee -a "$OUT/campaign.log"
+    else
+      { echo "lane $k: ${lane_list% }"; grep 'env BENCH_OUT=' "$lane" || true; echo "slot cpu -b -- bash $lane"; } | tee -a "$OUT/campaign.log"
+    fi
   fi
 done
 if (( DRY )); then exit 0; fi
+if (( LOCAL )); then
+  echo "local preflight: --local mode active (lanes=$lanes, log=$OUT/campaign.log)" | tee -a "$OUT/campaign.log"
+  pids=()
+  for ((k=0;k<lanes;k++)); do
+    lane=$OUT/lanes/lane-$k.sh
+    [[ -s $lane ]] || continue
+    bash "$lane" &
+    pids+=($!)
+    printf '%s lane=%s submission=%s local_pid=%s\n' "$(date -Is)" "$k" "$lane" "${pids[-1]}" | tee -a "$OUT/campaign.log"
+  done
+  lane_rc=0
+  for pid in "${pids[@]}"; do
+    wait "$pid" || lane_rc=1
+  done
+  if [[ -f $OUT/STOP ]]; then
+    echo "local campaign stopped with $OUT/STOP" | tee -a "$OUT/campaign.log" >&2
+    exit 1
+  fi
+  exit "$lane_rc"
+fi
 # Preflight: full audit/status go to campaign.log only; stdout gets a short summary
 # (ticket 10: the full output bloated Root's context). A bypassing heavy process
 # stops the launch unless BENCH_ALLOW_SLOT_CONFLICT=1; never kill it.

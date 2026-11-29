@@ -91,3 +91,23 @@ test("corpus counts CJK characters in tool results identically to approxTokens",
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("static --include-native measures Native prompt and architect definition without altering default output", () => {
+  const dir = mkdtempSync(join(tmpdir(), "overhead-native-"));
+  try {
+    const out = join(dir, "static-native.json");
+    const child = spawnSync(process.execPath, ["--experimental-strip-types", "bench/overhead.mjs", "static", "--include-native", "--json", out], {
+      encoding: "utf8",
+    });
+    assert.equal(child.status, 0, child.stderr);
+    assert.match(child.stdout, /native: appended prompt [1-9]\d* chars/);
+    assert.match(child.stdout, /architect\.md body [1-9]\d* chars/);
+    const data = JSON.parse(readFileSync(out, "utf8"));
+    assert.equal(data.length, 1);
+    assert.ok(data[0].native, "native section must exist when --include-native is passed");
+    assert.ok(data[0].native.prompt.chars > 0 && data[0].native.prompt.chars < 1200);
+    assert.ok(data[0].native.architectChars > 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

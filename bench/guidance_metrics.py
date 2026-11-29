@@ -18,13 +18,14 @@ FIELDS = (
     'del_explorer del_validator del_reviewer del_unknown_role del_completed '
     'del_timed_out del_failed del_other validator_write_tasks '
     'redelegate_after_timeout dup_tool_calls dup_wait_cmds bash_sleep_cmds '
-    'bash_sleep_seconds root_bash root_edit root_write reviews reviews_verified reviews_fix_unverified'
+    'bash_sleep_seconds root_bash root_edit root_write reviews reviews_verified reviews_fix_unverified '
+    'del_architect contact_supervisor_calls handoff_calls subagent_status_polls'
 ).split()
 WRITE_TASK = re.compile(r'(?i)(创建|新建|生成|写出|写入|输出|produce|generate|create|write|save)\S{0,25}(文件|脚本|报告|汇总|file|script|report|summary|json|tsv)')
 SLEEP = re.compile(r'sleep\s+(\d+(?:\.\d+)?)(s|m)?', re.I)
-ROLES = ('worker', 'explorer', 'validator', 'reviewer')
+ROLES = ('worker', 'explorer', 'validator', 'reviewer', 'architect')
 NATIVE_ROLES = {'worker': 'worker', 'scout': 'explorer', 'reviewer': 'reviewer',
-                'planner-validator': 'validator', 'oracle': 'validator'}
+                'planner-validator': 'validator', 'oracle': 'validator', 'architect': 'architect'}
 
 
 def read_json(path):
@@ -46,11 +47,12 @@ def parse_run(path):
     rid = path.stem
     row = {key: '' for key in FIELDS}
     row.update(id=rid, delegations=0, del_worker=0, del_explorer=0, del_validator=0,
-               del_reviewer=0, del_unknown_role=0, del_completed=0, del_timed_out=0,
+               del_reviewer=0, del_architect=0, del_unknown_role=0, del_completed=0, del_timed_out=0,
                del_failed=0, del_other=0, validator_write_tasks=0,
                redelegate_after_timeout=0, dup_tool_calls=0, dup_wait_cmds=0,
                bash_sleep_cmds=0, bash_sleep_seconds=0.0, root_bash=0, root_edit=0, root_write=0,
-               reviews=0, reviews_verified=0, reviews_fix_unverified=0)
+               reviews=0, reviews_verified=0, reviews_fix_unverified=0,
+               contact_supervisor_calls=0, handoff_calls=0, subagent_status_polls=0)
     row['validator_write_task_matches'] = []
     meta = read_json(path.parent / (rid + '.meta.json'))
     task = meta.get('task') if isinstance(meta.get('task'), dict) else {}
@@ -154,6 +156,12 @@ def parse_run(path):
                 row['root_edit'] += 1
             elif name == 'write':
                 row['root_write'] += 1
+            elif name == 'contact_supervisor':
+                row['contact_supervisor_calls'] += 1
+            elif name == 'handoff':
+                row['handoff_calls'] += 1
+            elif name == 'subagent_supervisor' or (name == 'subagent' and args.get('action') in ('status', 'list')):
+                row['subagent_status_polls'] += 1
             native = name == 'subagent' and isinstance(args.get('agent'), str) and 'action' not in args
             if name == 'delegate' or native:
                 if pending_reviews and ((native and NATIVE_ROLES.get(args['agent']) == 'worker') or

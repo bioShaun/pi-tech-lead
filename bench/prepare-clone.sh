@@ -18,6 +18,19 @@ REPO=${CONFIG[0]} TARGET=${CONFIG[1]} PARENT=${CONFIG[2]}
 TESTS=("${CONFIG[@]:3:${#CONFIG[@]}-4}")
 TEST_REFS=${CONFIG[-1]}
 
+if [[ $REPO == BUNDLE:* ]]; then
+  BUNDLE_NAME=${REPO#BUNDLE:}
+  BUNDLE_FILE=$ROOT/bench/fixtures/$BUNDLE_NAME/$BUNDLE_NAME.bundle
+  [[ -f $BUNDLE_FILE ]] || { echo "missing fixture bundle: $BUNDLE_FILE" >&2; exit 2; }
+  REPO_CACHE=${TMPDIR:-/project/tmp}/ppo-fixture-repos/$BUNDLE_NAME
+  mkdir -p "$(dirname "$REPO_CACHE")"
+  if [[ ! -d $REPO_CACHE/.git ]] || ! git -C "$REPO_CACHE" cat-file -e "$TARGET^{commit}" 2>/dev/null || ! git -C "$REPO_CACHE" cat-file -e "$PARENT^{commit}" 2>/dev/null; then
+    rm -rf "$REPO_CACHE"
+    git clone -q "$BUNDLE_FILE" "$REPO_CACHE"
+  fi
+  REPO=$REPO_CACHE
+fi
+
 rm -rf "$DEST"
 git init -q "$DEST"
 git -C "$DEST" fetch -q --no-tags "file://$REPO" "$PARENT"

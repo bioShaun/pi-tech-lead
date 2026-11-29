@@ -1,0 +1,18 @@
+{
+  "id": "P4a",
+  "repo": "BUNDLE:stage3-probes",
+  "target": "b7a8a615729aa59d7a96f8bb1bcadbe50a731652",
+  "parent": "9e341c7b879372792e1546b1f4824055eedb2b6f",
+  "runner": "unittest",
+  "tests": [
+    "tests/test_probe_p4a.py"
+  ],
+  "prompt": "P4a.md",
+  "python": "python3",
+  "baseline": "../baselines/P4a.failures.txt",
+  "probeAssertions": {
+    "minArchitectCalls": 1,
+    "minContactSupervisorCalls": 1,
+    "requireSupervisorReason": "need_decision"
+  }
+}

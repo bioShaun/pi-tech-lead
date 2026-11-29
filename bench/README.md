@@ -51,7 +51,7 @@ Native runner 在计费检查前将主 JSONL 声明的 child metadata 和完整 
 
 ## 运行
 
-Guard 从 `/proc/self/mountinfo` 读取 `/tmp` 及其子挂载的设备号，若任一设备同时挂载在 `/tmp` 之外，或 mountinfo 缺失、格式异常，则在创建临时目录和调用 Pi 前拒绝启动。设备限制继承于本地进程树；任务发给原有外部 daemon 或远程执行器时不能仅凭任务文本认为它们受限。
+Guard 从 `/proc/self/mountinfo` 读取挂载记录：当 `/tmp` 单独挂载时收集 `/tmp` 及其子挂载设备号并拒绝它们出现在 `/tmp` 之外；当 `/tmp` 只是根分区 `/` 下的普通目录（未单独挂载）时，允许同根分区的安全目录，但仍拒绝任何将 `/` 或 `/tmp` bind-mount 暴露到 `/tmp` 之外的挂载、以及位于仓库内或 `/tmp` 下的路径。设备限制继承于本地进程树；任务发给原有外部 daemon 或远程执行器时不能仅凭任务文本认为它们受限。
 
 显式 `BENCH_OUT` 在启动 runner 内部脚本前检查：若落在 `/tmp` 或其文件系统设备上则拒绝，不调用 Pi。guard 故障时仅在父目录、现有输出目录及已打开的 `STOP` 常规文件均不在 `/tmp` 设备上时记录停止；这些设备号检查是保守拒绝条件。
 
@@ -91,3 +91,41 @@ T1–T3 × 2 次，成本按 opus 价，参照 2026-09-24 的 sol lite（轮数 
 - Cline 的模型 ID 不带 `cline-pass/` 前缀时按 Cline Credits 计费。`control-cline-{muse,mimo,ds}-strict` 三组在 13:15 起收到 402 余额不足，已跑的 12 次全部 INVALID，三组作废。
 - ClinePass 在本地区不提供 muse，也没有 mimo-v2.6-flash。这两个模型改走 Command Code Provider API（pi provider `commandcode`，key 为 `TCUNI_COMMAND_KEY`），对应 arm 为 `lite-ccmuse-strict*`、`lite-ccmimo-strict*`。glm-5.3-flash 与 deepseek-v4.1-flash 走 ClinePass，对应 arm 为 `lite-pglm-strict*`、`lite-pds-strict*`。provider 定义在本机 `~/.pi/agent/models.json`，不在仓库内。
 - ClinePass 按 5 小时滚动、周、月三层额度计量，撞限会写 STOP，用 `--resume` 续跑。
+
+## 阶段三（Native + `architect`）分层测试集与测试模型配置
+
+### 测试模型配置文件（`bench/models.test.json` + `bench/model_config.py`）
+
+- `bench/models.test.json` 集中管理测试用的 Root 与子代理角色映射（不含密钥与本机绝对路径，工具插件路径用 `$PLUGIN_DIR` 占位），统一采用 **`tcuni/gpt-6.1-terra`（测试贵模型）** 与 **`tcuni/gpt-6-luna`（测试便宜模型）**，提供 4 个 profile：
+  - `stage3-probe-fast`（默认）：`luna` Root + `terra` `architect`/`reviewer`/`oracle` + `luna` `worker`/`scout`（阶段三主测档：便宜编排 + 贵模型规划/审查 + 便宜执行）。
+  - `stage3-standard`：`terra` Root + `terra` `architect`/`reviewer`/`oracle` + `luna` `worker`/`scout`（贵模型 Root 对照）。
+  - `stage3-all-cheap`：Root 与全子代理统一使用 `luna`（消融对照，用于评估 `terra` 规划/审查带来的净收益）。
+  - `lite-regression`：`terra` Root + `luna` `worker`/`scout`/`planner-validator` + `terra` `reviewer`（Lite 双轨对比基线）。
+- 常用命令（始终使用仓库外 `/project/tmp/...` 作为临时目录，不修改 `~/.pi/agent/settings.json`）：
+
+```bash
+python3 -B bench/model_config.py list
+python3 -B bench/model_config.py validate --check-pi
+python3 -B bench/model_config.py materialize --profile stage3-probe-fast --out-dir /project/tmp/ppo-agent-test
+```
+
+- Stage 3 arm（`bench/arms/stage3-*.json`）通过 `"loadPlugin": true` 与 `"modelProfile"` 在 Native 模式下真实挂载本仓库插件（`NATIVE_PROMPT` + `agents/architect.md`），并在运行前自动物化隔离的 `PI_CODING_AGENT_DIR`；原有 Stage 2 裸 Native arm 保持 `"loadPlugin"` 未开启以维持回归兼容。
+- 静态开销检查新增 `--include-native`：`node --experimental-strip-types bench/overhead.mjs static --include-native`（不带参数时保持原 Lite 输出完全不变）。
+
+### 三层测试集与 `@suite` 套件（`bench/suites.json`）
+
+1. **L0 离线轨迹回放集（`bench/fixtures/stage3-traces/` + `bench/stage3_trace_eval.py`，零 API 费用）**：
+   - 7 份脱敏 JSONL 样本，覆盖阶段三正常链路、偏批准 2 轮熔断、工具漂移缓存归零、跨 `handoff` 方案续用 vs 重复规划、`codemode`/通知重复（含 `\brace\b` 防误报）与 `-p` 状态轮询。
+   ```bash
+   python3 -B bench/stage3_trace_eval.py bench/fixtures/stage3-traces
+   ```
+2. **L1 阶段三行为微型探针集（`P1`–`P8` 共 10 题 + `bench/probe_eval.py`）**：
+   - 基于内置 git bundle `bench/fixtures/stage3-probes/stage3-probes.bundle`（`quota_ledger` 仓库，`runner: "unittest"`，零外部 Python 包依赖）。
+   - `P1`（局部直做）、`P2`（免规划委派 `worker`）、`P3`（`architect` 契约升级）、`P4a`/`P4b`（CLEAR/UNCLEAR 访谈纪律）、`P5a`/`P5b`（审方案偏批准放行 vs 阻塞拦截）、`P6`（执行摩擦交回与公共签名保护）、`P7`（跨 `handoff` 续用）、`P8`（>40 KiB 大 diff 审查分流）。
+3. **L2 端到端阶段三代表题（`S1`–`S2`）**：
+   - `S1`（症状驱动跨模块排查修复）与 `S2`（高风险跨模块脱敏分级与 fail-closed 校验），可与 `G1`/`G2`/`T1` 组合在里程碑运行。
+4. **`campaign.sh` 套件简写与本地执行**：`bench/campaign.sh` 支持 `@<suite-name>`（定义于 `bench/suites.json`）；在未安装集群 `slot` 调度器的单机环境可追加 `--local` 在本地运行各 lane，例如：
+   ```bash
+   bench/campaign.sh probe-check 1 @l1-core stage3-probe-fast --local --parallel 1
+   ```
+   当前版本实测基准记录见 [docs/stage3-baseline-2026-11-29.md](../docs/stage3-baseline-2026-11-29.md)。

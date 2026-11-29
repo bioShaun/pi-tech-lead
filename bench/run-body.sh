@@ -28,19 +28,23 @@ ARM_FILE=$ROOT/bench/arms/$ARM_NAME.json
 [[ -f $TASK_FILE && -f $ARM_FILE ]] || { echo "missing task or arm config" >&2; exit 2; }
 
 # Secrets are loaded for slot-launched runs that do not inherit the caller environment.
-RESOURCE_TMPDIR=$TMPDIR
+RESOURCE_TMPDIR=${TMPDIR:-}
 source "$HOME/.config/pi/secrets.zsh"
 export TMPDIR=$RESOURCE_TMPDIR TMP=$RESOURCE_TMPDIR TEMP=$RESOURCE_TMPDIR
 readarray -t CONFIG < <(python3 - "$TASK_FILE" "$ARM_FILE" <<'PY'
-import json, sys
+import json, os, sys
 T=json.load(open(sys.argv[1])); A=json.load(open(sys.argv[2]))
-for value in (T['id'],T['repo'],T['target'],T['parent'],T['python'],T['prompt'],T['baseline'],json.dumps(T['tests']),A['name'],A['mode'],A['rootModel'],A['pluginRef'],A['promptPrefix'],json.dumps(A.get('env',{}))):
+load_plugin = 'true' if (A['mode'] == 'lite' or A.get('loadPlugin') is True) else 'false'
+model_profile = os.environ.get('BENCH_MODEL_PROFILE') or A.get('modelProfile') or ''
+root_thinking = A.get('rootThinking') or ''
+for value in (T['id'],T['repo'],T['target'],T['parent'],T['python'],T['prompt'],T['baseline'],json.dumps(T['tests']),A['name'],A['mode'],A['rootModel'],A['pluginRef'],A['promptPrefix'],json.dumps(A.get('env',{})),load_plugin,model_profile,root_thinking):
  print(value)
 PY
 )
 TASK=${CONFIG[0]} REPO=${CONFIG[1]} TARGET=${CONFIG[2]} PARENT=${CONFIG[3]}
 PYTHON=${CONFIG[4]} PROMPT_FILE=$ROOT/bench/tasks/${CONFIG[5]} BASELINE=$ROOT/bench/tasks/${CONFIG[6]}
 TESTS_JSON=${CONFIG[7]} ARM=${CONFIG[8]} MODE=${CONFIG[9]} ROOT_MODEL=${CONFIG[10]} PLUGIN_REF=${BENCH_PLUGIN_REF:-${CONFIG[11]}} PREFIX=${CONFIG[12]}
+LOAD_PLUGIN=${CONFIG[14]} MODEL_PROFILE=${CONFIG[15]} ROOT_THINKING=${CONFIG[16]}
 case $MODE in direct|lite|native) ;; *) echo "unsupported arm mode: $MODE" >&2; exit 2 ;; esac
 # Optional arm "env": extra environment variables for the pi process (e.g. PI_PLANNER_ONLY_STRICT).
 ARM_ENV=(); mapfile -t ARM_ENV < <(python3 -c 'import json,sys; [print(f"{k}={v}") for k,v in json.loads(sys.argv[1]).items()]' "${CONFIG[13]}")
@@ -53,6 +57,7 @@ RUNS=$BENCH_OUT/runs
 CLONE_ROOT=/project/tmp/ppo-bench/clones
 CLONE=$CLONE_ROOT/$(basename "$BENCH_OUT")-$ID
 PLUGIN_SHA= WORKTREE_DIRTY=false
+PLUGIN= PLUGIN_DIR=
 SUBAGENTS=$HOME/.pi/agent/npm/node_modules/pi-subagents
 ROOT_ISOLATION=()
 [[ $MODE == native || $MODE == lite ]] && ROOT_ISOLATION=(-u PI_SUBAGENT_CHILD -u PI_SUBAGENTS_HERDR_BRIDGE)
@@ -62,14 +67,51 @@ ROOT_ISOLATION=()
 mkdir -p "$RUNS"
 mkdir -p /project/tmp/ppo-bench
 
+if [[ $LOAD_PLUGIN == true ]]; then
+  if [[ $PLUGIN_REF == WORKTREE ]]; then
+    PLUGIN_SHA=$(git -C "$ROOT" rev-parse HEAD)
+    dirty_status=0
+    python3 "$ROOT/bench/worktree-dirty.py" "$ROOT" || dirty_status=$?
+    if (( dirty_status > 1 )); then echo "Cannot check worktree runtime changes (status $dirty_status)" >&2; exit 2; fi
+    if (( dirty_status == 1 )); then WORKTREE_DIRTY=true; fi
+    PLUGIN_DIR=$ROOT
+    PLUGIN=$ROOT/index.ts
+  else
+    PLUGIN_SHA=$(git -C "$ROOT" rev-parse "$PLUGIN_REF^{commit}") || { echo "invalid plugin ref: $PLUGIN_REF" >&2; exit 2; }
+    PLUGIN_DIR=/project/tmp/ppo-bench/plugins/$PLUGIN_SHA
+    if [[ ! -f $PLUGIN_DIR/index.ts ]]; then
+      [[ -d /project/tmp/ppo-bench/plugins ]] || mkdir -p /project/tmp/ppo-bench/plugins
+      TMP_PLUGIN=$(mktemp -d -p /project/tmp/ppo-bench/plugins "$PLUGIN_SHA.tmp.XXXXXX") || exit 2
+      git -C "$ROOT" archive "$PLUGIN_SHA" | tar -x -C "$TMP_PLUGIN" || { rm -rf "$TMP_PLUGIN"; exit 2; }
+      if [[ ! -e $PLUGIN_DIR ]]; then
+        mv -n "$TMP_PLUGIN" "$PLUGIN_DIR" 2>/dev/null || true
+      fi
+      rm -rf "$TMP_PLUGIN"
+    fi
+    if [[ ! -e $PLUGIN_DIR/node_modules ]]; then ln -snf "$ROOT/node_modules" "$PLUGIN_DIR/node_modules" 2>/dev/null || true; fi
+    PLUGIN=$PLUGIN_DIR/index.ts
+  fi
+fi
+
+SETTINGS_FILE=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json
+if [[ -n $MODEL_PROFILE ]]; then
+  MAT_BASE=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+  MAT_DIR=${RESOURCE_TMPDIR:-/project/tmp/ppo-bench}/agent-$ID
+  MAT_JSON=$(python3 "$ROOT/bench/model_config.py" materialize --profile "$MODEL_PROFILE" --out-dir "$MAT_DIR" --plugin-dir "${PLUGIN_DIR:-$ROOT}" --base-agent-dir "$MAT_BASE") || { echo "BLOCKED model profile $MODEL_PROFILE" >&2; fail_run 3 "model profile materialization failed"; }
+  export PI_CODING_AGENT_DIR=$MAT_DIR
+  SETTINGS_FILE=$MAT_DIR/settings.json
+  if [[ -z $ROOT_THINKING ]]; then
+    ROOT_THINKING=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("rootThinking",""))' "$MAT_JSON")
+  fi
+fi
+
 MODELS=$(pi --list-models 2>&1) || { echo "BLOCKED pi --list-models failed"; exit 3; }
 model_present() { awk -v want="$1" 'NF >= 2 && $1 "/" $2 == want {found=1} END {exit !found}' <<<"$MODELS"; }
 model_present "$ROOT_MODEL" || { echo "BLOCKED $ROOT_MODEL"; exit 3; }
 # Child models: whatever pi-subagents is configured to use for the roles the plugin launches.
 CHILD_MODELS=
-SETTINGS_FILE=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json
 if [[ $MODE != direct ]]; then
-  CHILD_MODELS=$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])).get("subagents",{}); o=s.get("agentOverrides",{}); roles=("worker","scout","oracle","reviewer") if sys.argv[2]=="native" else ("worker","scout","planner-validator","reviewer"); print("\n".join(sorted({(o.get(a) or {}).get("model") or s.get("defaultModel","") for a in roles} - {""})))' "$SETTINGS_FILE" "$MODE") || { echo "BLOCKED invalid child settings" >&2; exit 3; }
+  CHILD_MODELS=$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])).get("subagents",{}); o=s.get("agentOverrides",{}); mode=sys.argv[2]; load_p=sys.argv[3]=="true"; roles=("worker","scout","architect","reviewer") if (mode=="native" and load_p) else (("worker","scout","oracle","reviewer") if mode=="native" else ("worker","scout","planner-validator","reviewer")); print("\n".join(sorted({(o.get(a) or {}).get("model") or s.get("defaultModel","") for a in roles} - {""})))' "$SETTINGS_FILE" "$MODE" "$LOAD_PLUGIN") || { echo "BLOCKED invalid child settings" >&2; exit 3; }
   for m in $CHILD_MODELS; do model_present "$m" || { echo "BLOCKED child model $m"; exit 3; }; done
 fi
 
@@ -84,7 +126,11 @@ if [[ $MODE == native ]]; then
   else
     PROBE_CWD=$ROOT
   fi
-  PROBE_OUTPUT=$(cd "$PROBE_CWD" && env -u PI_PLANNER_ONLY -u PI_PLANNER_ONLY_HANDOFF -u PI_PLANNER_ONLY_STRICT "${ROOT_ISOLATION[@]}" "${ARM_ENV[@]}" PI_OFFLINE=1 timeout 30 pi -ne -e "$SUBAGENTS" -e "$ROOT/bench/native_tool_probe.js" --model "$ROOT_MODEL" --no-session --mode rpc </dev/null 2>&1)
+  if [[ $LOAD_PLUGIN == true ]]; then
+    PROBE_OUTPUT=$(cd "$PROBE_CWD" && env -u PI_PLANNER_ONLY_HANDOFF -u PI_PLANNER_ONLY_STRICT "${ROOT_ISOLATION[@]}" "${ARM_ENV[@]}" PI_PLANNER_ONLY=1 PI_PLANNER_ONLY_MODE=native BENCH_EXPECT_NATIVE_PLUGIN=1 PI_OFFLINE=1 timeout 30 pi -ne -e "$SUBAGENTS" -e "$PLUGIN" -e "$ROOT/bench/native_tool_probe.js" --model "$ROOT_MODEL" --no-session --mode rpc </dev/null 2>&1)
+  else
+    PROBE_OUTPUT=$(cd "$PROBE_CWD" && env -u PI_PLANNER_ONLY -u PI_PLANNER_ONLY_HANDOFF -u PI_PLANNER_ONLY_STRICT "${ROOT_ISOLATION[@]}" "${ARM_ENV[@]}" PI_OFFLINE=1 timeout 30 pi -ne -e "$SUBAGENTS" -e "$ROOT/bench/native_tool_probe.js" --model "$ROOT_MODEL" --no-session --mode rpc </dev/null 2>&1)
+  fi
   PROBE_EXIT=$?
   if (( PROBE_EXIT != 0 )) || ! grep -Fxq 'BENCH_NATIVE_TOOLS_AVAILABLE' <<<"$PROBE_OUTPUT"; then
     printf '%s\n' "$PROBE_OUTPUT" >&2
@@ -121,37 +167,19 @@ else
   done
 fi
 
-if [[ $MODE == lite ]]; then
-  if [[ $PLUGIN_REF == WORKTREE ]]; then
-    PLUGIN_SHA=$(git -C "$ROOT" rev-parse HEAD)
-    dirty_status=0
-    python3 "$ROOT/bench/worktree-dirty.py" "$ROOT" || dirty_status=$?
-    if (( dirty_status > 1 )); then echo "Cannot check worktree runtime changes (status $dirty_status)" >&2; exit 2; fi
-    if (( dirty_status == 1 )); then WORKTREE_DIRTY=true; fi
-    PLUGIN=$ROOT/index.ts
-  else
-    PLUGIN_SHA=$(git -C "$ROOT" rev-parse "$PLUGIN_REF^{commit}") || { echo "invalid plugin ref: $PLUGIN_REF" >&2; exit 2; }
-    PLUGIN_DIR=/project/tmp/ppo-bench/plugins/$PLUGIN_SHA
-    if [[ ! -f $PLUGIN_DIR/index.ts ]]; then
-      [[ -d /project/tmp/ppo-bench/plugins ]] || mkdir -p /project/tmp/ppo-bench/plugins
-      mkdir -p "$PLUGIN_DIR"
-      git -C "$ROOT" archive "$PLUGIN_SHA" | tar -x -C "$PLUGIN_DIR" || exit 2
-    fi
-    if [[ ! -e $PLUGIN_DIR/node_modules ]]; then ln -s "$ROOT/node_modules" "$PLUGIN_DIR/node_modules"; fi
-    PLUGIN=$PLUGIN_DIR/index.ts
-  fi
-fi
-
 PI_VERSION=$(pi --version 2>&1 | head -n 1)
 SUBAGENTS_VERSION=$(node -p "require('$SUBAGENTS/package.json').version" 2>/dev/null || printf unknown)
 START=$(date -Is)
-python3 - "$RUNS/$ID.meta.json" "$TASK_FILE" "$ARM_FILE" "$REP" "$PLUGIN_SHA" "$WORKTREE_DIRTY" "$PI_VERSION" "$SUBAGENTS_VERSION" "$SETTINGS_FILE" "$START" "$PLUGIN_REF" "$BENCH_TEMP_RESOURCE" <<'PY'
+python3 - "$RUNS/$ID.meta.json" "$TASK_FILE" "$ARM_FILE" "$REP" "$PLUGIN_SHA" "$WORKTREE_DIRTY" "$PI_VERSION" "$SUBAGENTS_VERSION" "$SETTINGS_FILE" "$START" "$PLUGIN_REF" "$BENCH_TEMP_RESOURCE" "$LOAD_PLUGIN" "$MODEL_PROFILE" "$ROOT_THINKING" <<'PY'
 import json, socket, sys
-out,tf,af,rep,sha,dirty,pi,sub,settings,start,plugin_ref,temp_resource=sys.argv[1:]
+out,tf,af,rep,sha,dirty,pi,sub,settings,start,plugin_ref,temp_resource,load_plugin,model_profile,root_thinking=sys.argv[1:]
 try: child_settings=json.load(open(settings)).get('subagents',{})
 except (OSError,ValueError): child_settings={}
 overrides=child_settings.get('agentOverrides',{})
 arm=json.load(open(af)); arm['pluginRef']=plugin_ref
+arm['loadPlugin']=(load_plugin == 'true')
+if model_profile: arm['modelProfile']=model_profile
+if root_thinking: arm['rootThinking']=root_thinking
 json.dump({'task':json.load(open(tf)),'arm':arm,'rep':rep,'pluginSha':sha or None,'dirty':dirty=='true','piVersion':pi,'piSubagentsVersion':sub,'childOverrides':overrides,'childDefaultModel':child_settings.get('defaultModel'),'childModelScope':child_settings.get('modelScope'),'start':start,'hostname':socket.gethostname(),'tempResource':json.loads(temp_resource)},open(out,'w'),indent=2)
 PY
 
@@ -164,9 +192,14 @@ $RESOURCE_NOTE
 $BODY"; else PROMPT="$RESOURCE_NOTE
 
 $BODY"; fi
-PI_ARGS=(-ne --model "$ROOT_MODEL" --no-session --mode json -p "$PROMPT")
-if [[ $MODE == lite ]]; then PI_ARGS=(-ne -e "$SUBAGENTS" -e "$PLUGIN" --model "$ROOT_MODEL" --no-session --mode json -p "$PROMPT"); fi
-if [[ $MODE == native ]]; then PI_ARGS=(-ne -e "$SUBAGENTS" --model "$ROOT_MODEL" --no-session --mode json -p "$PROMPT"); fi
+THINKING_ARGS=()
+[[ -n $ROOT_THINKING ]] && THINKING_ARGS=(--thinking "$ROOT_THINKING")
+PI_ARGS=(-ne "${THINKING_ARGS[@]}" --model "$ROOT_MODEL" --no-session --mode json -p "$PROMPT")
+if [[ $MODE == lite ]] || [[ $MODE == native && $LOAD_PLUGIN == true ]]; then
+  PI_ARGS=(-ne -e "$SUBAGENTS" -e "$PLUGIN" "${THINKING_ARGS[@]}" --model "$ROOT_MODEL" --no-session --mode json -p "$PROMPT")
+elif [[ $MODE == native ]]; then
+  PI_ARGS=(-ne -e "$SUBAGENTS" "${THINKING_ARGS[@]}" --model "$ROOT_MODEL" --no-session --mode json -p "$PROMPT")
+fi
 if [[ ${BENCH_DRY_RUN:-0} == 1 ]]; then
   (( ${#ARM_ENV[@]} )) && echo "arm env: ${ARM_ENV[*]}"
   python3 - "$RUN_TIMEOUT" "${PI_ARGS[@]}" "$PROMPT" <<'PY'
@@ -190,12 +223,21 @@ if [[ $MODE != native ]]; then
 fi
 cd "$CLONE" || exit 2
 T_START=$(date +%s)
-if [[ $MODE == lite ]]; then env -u PI_PLANNER_ONLY_HANDOFF -u PI_PLANNER_ONLY_STRICT "${ROOT_ISOLATION[@]}" "${ARM_ENV[@]}" PI_PLANNER_ONLY=1 PI_PLANNER_ONLY_MODE=lite timeout "$RUN_TIMEOUT" pi "${PI_ARGS[@]}" </dev/null >"$RUNS/$ID.jsonl" 2>"$RUNS/$ID.stderr"; else env -u PI_PLANNER_ONLY -u PI_PLANNER_ONLY_HANDOFF -u PI_PLANNER_ONLY_STRICT "${ROOT_ISOLATION[@]}" "${ARM_ENV[@]}" timeout "$RUN_TIMEOUT" pi "${PI_ARGS[@]}" </dev/null >"$RUNS/$ID.jsonl" 2>"$RUNS/$ID.stderr"; fi
+if [[ $MODE == lite ]]; then
+  env -u PI_PLANNER_ONLY_HANDOFF -u PI_PLANNER_ONLY_STRICT "${ROOT_ISOLATION[@]}" "${ARM_ENV[@]}" PI_PLANNER_ONLY=1 PI_PLANNER_ONLY_MODE=lite timeout "$RUN_TIMEOUT" pi "${PI_ARGS[@]}" </dev/null >"$RUNS/$ID.jsonl" 2>"$RUNS/$ID.stderr"
+elif [[ $MODE == native && $LOAD_PLUGIN == true ]]; then
+  env -u PI_PLANNER_ONLY_HANDOFF -u PI_PLANNER_ONLY_STRICT "${ROOT_ISOLATION[@]}" "${ARM_ENV[@]}" PI_PLANNER_ONLY=1 PI_PLANNER_ONLY_MODE=native timeout "$RUN_TIMEOUT" pi "${PI_ARGS[@]}" </dev/null >"$RUNS/$ID.jsonl" 2>"$RUNS/$ID.stderr"
+else
+  env -u PI_PLANNER_ONLY -u PI_PLANNER_ONLY_HANDOFF -u PI_PLANNER_ONLY_STRICT "${ROOT_ISOLATION[@]}" "${ARM_ENV[@]}" timeout "$RUN_TIMEOUT" pi "${PI_ARGS[@]}" </dev/null >"$RUNS/$ID.jsonl" 2>"$RUNS/$ID.stderr"
+fi
 PI_EXIT=$?
 echo $(($(date +%s)-T_START)) >"$RUNS/$ID.wall"
 echo "$PI_EXIT" >"$RUNS/$ID.exit"
 cd "$CLONE" || exit 2
 ARM="$ARM" ID="$ID" "$ROOT/bench/evaluate.sh" "$TASK" "$CLONE" "$BASE" "$RUNS/$ID" || exit 2
+if [[ -f $ROOT/bench/probe_eval.py ]] && python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("probeAssertions") else 1)' "$TASK_FILE"; then
+  python3 "$ROOT/bench/probe_eval.py" --task "$TASK_FILE" --jsonl "$RUNS/$ID.jsonl" --clone "$CLONE" --base "$BASE" --eval-json "$RUNS/$ID.eval.json" || exit 2
+fi
 NATIVE_BUNDLE=()
 if [[ $MODE == native ]]; then
   NATIVE_BUNDLE_DIR="$RUNS/$ID.native-evidence"

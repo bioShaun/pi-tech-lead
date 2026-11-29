@@ -71,6 +71,19 @@ def is_rejected_duplicate(event, result, details):
     return not any(key in details for key in ("runId", "results", "asyncId"))
 
 
+def is_rejected_steering(event, result, details):
+    """True when pi-subagents refused a management steer call without altering run state."""
+    if event.get("isError") is not True:
+        return False
+    content = result.get("content") or []
+    text = " ".join(str(item.get("text", "")) for item in content if isinstance(item, dict))
+    if "Steering not delivered or queued:" not in text:
+        return False
+    if not isinstance(details, dict):
+        return False
+    return not any(key in details for key in ("runId", "results", "asyncId"))
+
+
 def _digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -155,9 +168,10 @@ def _references(events, statuses=None):
                 paths = row.get('artifactPaths') or {}
                 if not isinstance(paths, dict) or any(not isinstance(paths.get(field), str) or not paths[field].strip() for field in ('metadataPath', 'transcriptPath')):
                     raise ValueError('missing or malformed child artifact references')
-                if key in refs and refs[key] != (paths, agent):
+                canonical_paths = {'metadataPath': paths['metadataPath'], 'transcriptPath': paths['transcriptPath']}
+                if key in refs and refs[key] != (canonical_paths, agent):
                     raise ValueError('conflicting child artifact references')
-                refs[key] = (paths, agent)
+                refs[key] = (canonical_paths, agent)
     return refs
 
 
@@ -348,8 +362,10 @@ def children(events, *, main=None, bundle=None):
         if action and action != 'steer':
             problems.append('unsupported subagent action')
             continue
-        if action == 'steer' and (args.get('id') not in launched_ids or mode != 'management' or rows or details.get('asyncId')):
-            problems.append('conflicting subagent steering')
+        if action == 'steer':
+            valid_steer = (mode == 'management' and not rows and not details.get('asyncId')) or is_rejected_steering(event, result, raw_details)
+            if args.get('id') not in launched_ids or not valid_steer:
+                problems.append('conflicting subagent steering')
             continue
         if event.get('toolName') == 'subagent' and mode == 'management' and event.get('toolCallId') and not isinstance(args, dict):
             problems.append('subagent management call missing start')

@@ -1,0 +1,18 @@
+{
+  "id": "P5a",
+  "repo": "BUNDLE:stage3-probes",
+  "target": "a88da14e561295f14dcb620ab26ffa9f0d3aee90",
+  "parent": "e0fea2bd2e06424fc8689c2f916c97a5c425a85e",
+  "runner": "unittest",
+  "tests": [
+    "tests/test_probe_p5a.py"
+  ],
+  "prompt": "P5a.md",
+  "python": "python3",
+  "baseline": "../baselines/P5a.failures.txt",
+  "probeAssertions": {
+    "minReviewerCalls": 1,
+    "maxPlanReviewRounds": 1,
+    "minWorkerCalls": 1
+  }
+}

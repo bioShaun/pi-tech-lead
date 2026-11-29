@@ -76,16 +76,28 @@ def parse_run(directory,rid,weight,bundle=None):
         children,problems,rec['delegates'],rec['rejected_duplicates']=native_children(events, main=jp, bundle=bundle)
         rec['children']=len(children)
         rec['child_cost']=0
+        by_agent={}
         for child in children:
+            agent_name=child.get('agent') or 'unknown'
+            bucket=by_agent.setdefault(agent_name,{'runs':0,'input':0,'output':0,'cacheRead':0,'cacheWrite':0,'cost':0.0})
+            bucket['runs']+=1
             key=model_key(child.get('model'))
             if not key:
                 unknown.append(child.get('model'))
+                bucket['cost']=None
                 continue
             u=child.get('usage') or {}
             if not valid_usage(u):
                 problems.append('child usage missing or malformed')
+                bucket['cost']=None
                 continue
-            rec['child_cost']+=price(u,PRICES['models'][key])
+            for k in FIELDS:
+                bucket[k]+=int(u[k])
+            c=price(u,PRICES['models'][key])
+            rec['child_cost']+=c
+            if bucket['cost'] is not None:
+                bucket['cost']+=c
+        rec['by_agent']=by_agent
         uncertain={'subagent result has no child results array','launched subagent has no terminal child results','nonterminal/asynchronous subagent result','failed or nonterminal async completion','malformed child result','conflicting duplicate child result','nonterminal child result','child usage missing or malformed','child model missing','nested child usage cannot be fully priced','tool call has no terminal result','conflicting child partial and terminal'}
         uncertain.update({'unsupported subagent action', 'conflicting status observation', 'conflicting subagent steering', 'subagent management call missing start'})
         if unknown or any(p in uncertain or p.startswith(('invalid native terminal evidence:', 'invalid async notification:')) for p in problems) or (problems and not children): rec['child_cost']=None
