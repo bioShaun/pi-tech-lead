@@ -2,7 +2,7 @@
 
 日期：2026-11-28
 基线：`main` `56b6338`（含阶段三角色落地提交 `6a3834f`），并对照 `docs/orchestration-evolution.md` 与 `docs/research-planner-split-prior-art-2026-11-28.md`
-状态：**执行中**（2026-11-28：W1、W3a 与 W4 本仓派工表约定已完成；W2a/W2b/W3b/W4 跨仓部分/W5 仍按票据阻塞）
+状态：**执行中**（2026-11-29：W1、W3a、W4 本仓派工表约定及本机 `~/.pi` `architect` 配置已完成；W2a/W2b/W3b/W4 跨仓回放与上游部分/W5 仍按票据推进）
 
 ## 1. 文档元数据与授权边界
 
@@ -46,7 +46,7 @@
 ### 2.3 缺口三：§0 台账待裁定、常驻提示词预算紧绷与分角色成本盲区
 
 - **仓库事实**：
-  1. 常驻提示词逼近测试上限：`index.test.mjs:196` 限制 Lite `plannerPrompt` 小于 `1,500` 字符（当前实测非 strict 为 `1,492` 字符、strict 为 `1,483` 字符）；`index.test.mjs:200-204` 以 `NATIVE_PROMPT_CHAR_CAP = 1_200`（开区间 `< 1_200`，带等长故障注入检查）限制每轮注入的 `NATIVE_PROMPT`。注：`#55`/`#56`（`ef87a05`）落盘时记录长度为 `1,125` 字符（`.scratch/native-root-dispatch/spec.md:3`、`docs/pi-planner-only-subtraction-plan.md:46,48`、`index.test.mjs:199` 注释及 `docs/research-planner-split-prior-art-2026-11-28.md:127` 仍保留该历史数字），其后经 `8622b9a`（增加局部例外排除项与首份方案禁自写，增至 `1,152` 字符）与 `6a3834f`（5 处 `oracle` 替换为 `architect`）两轮提交，`index.ts:30` 当前实测长度已达 **1,167** 字符，距 `< 1_200` 上限仅余 **32** 字符。
+  1. 常驻提示词逼近测试上限：`index.test.mjs:208` 限制 Lite `plannerPrompt` 小于 `1,500` 字符（当前实测非 strict 为 `1,492` 字符、strict 为 `1,483` 字符）；`index.test.mjs:212-216` 以 `NATIVE_PROMPT_CHAR_CAP = 1_200`（开区间 `< 1_200`，带等长故障注入检查）限制每轮注入的 `NATIVE_PROMPT`。注：`#55`/`#56`（`ef87a05`）落盘时记录长度为 `1,125` 字符（`.scratch/native-root-dispatch/spec.md:3`、`docs/pi-planner-only-subtraction-plan.md:46,48`、`index.test.mjs:211` 注释及 `docs/research-planner-split-prior-art-2026-11-28.md:127` 仍保留该历史数字），其后经 `8622b9a`（增加局部例外排除项与首份方案禁自写，增至 `1,152` 字符）与 `6a3834f`（5 处 `oracle` 替换为 `architect`）两轮提交，`index.ts:30` 当前实测长度已达 **1,167** 字符，距 `< 1_200` 上限仅余 **32** 字符。
   2. `2026-12-15` 到期的 4 行暂定项已有增量取证但待裁定（issue `#54`，`docs/pi-planner-only-subtraction-plan.md` 第 24、38、39、42、43 行）：2026-11-27 重跑 `scan2.py`（本机留存为 `/home/tcuni-claw/pi/s0-evidence-20261127/scan2-baseline.py` 与 `scan_incr.py`）扫描 3,217 个 jsonl / 978 个根会话，新窗口（`2026-11-16T03:23:52Z` 之后）130 个根会话中，`84e3519`（`handoff` `brief` 扩展字段）33 次交接仅 10 次出现状态词、23 次未出现，0 次挡住新会话重走废路（建议撤回）；`f363b30`（`Native 任务粒度`）0 次触发 `INCOMPLETE`，落地 28 天前提未再现（建议撤回）；`8db3e6c`（局部任务例外）11 个会话有 1 至 3 次编辑且零子代理、3 个会话不少于 8 次编辑且零子代理，用法真实但缺成本净省测量（建议保留-仅工程）；`e44bdef`（锁/并发前置独立审查）56 次提及独立 reviewer，但 0 次真在审锁或并发，新窗口 9 次 `race` 命中全为 `target-id-trace` 误报（建议保留-仅工程）。
   3. 阶段三末尾 4 行新机制（`docs/pi-planner-only-subtraction-plan.md` 第 46 至 49 行：`07f776f/#55` 按角色分流、`ef87a05/#56` 再规划与摩擦交回、`#60` 访谈分工与可续用方案、`architect` agent）全部标为「暂定-待证 / 待用户」，尚无上线后实测数据。
   4. Native 用量缺少分角色拆解：`index.ts:520-551` 的 `refreshNativeCost` 通过 `subagents:rpc:v1:request`（`method: "cost"`）仅读取 `reply.data.childTotal` 总量下界（`index.ts:300-304, 475`），不像 Lite 具备 `PlannerSession.roleStats`（`index.ts:80-95, 158, 182-202, 441-475`），无法直接观察 `architect`、`scout`、`worker`、`reviewer` 各自的调用次数与花费下界。
@@ -56,10 +56,10 @@
 
 - **仓库事实**（见 `docs/native-week-2026-11-18.md` 第 5 至 65 行）：
   1. 交接频繁：一周 112 个有记录的 Native Root 会话（8,151 条助手记录）中，56 个调用 `subagent`，**60 个调用 `handoff`**（共 77 次调用，57 次获调度）。
-  2. 工具集变动击穿缓存：`<5` 分钟的 3,459 对连续请求中，20 对发生 `cacheRead=0` 完全未命中，其中 **16 对**紧随移除 `bg_wait` 工具声明之后；`137k` 案例（会话后缀 `2145a69e`）因中途移除 `bg_wait` 导致 `136,838` 输入 token 缓存归零，单轮估算价差 `$1.231542`。本机用户级扩展 `~/.pi/agent/extensions/slim-tools.ts` 虽已改为仅在 Lite 过滤（见该文第 34、40 行），但本仓测试尚未锁死 Native 同会话多轮工具声明不变性。
+  2. 工具集变动击穿缓存：`<5` 分钟的 3,459 对连续请求中，20 对发生 `cacheRead=0` 完全未命中，其中 **16 对**紧随移除 `bg_wait` 工具声明之后；`137k` 案例（会话后缀 `2145a69e`）因中途移除 `bg_wait` 导致 `136,838` 输入 token 缓存归零，单轮估算价差 `$1.231542`。本机用户级扩展 `~/.pi/agent/extensions/slim-tools.ts` 虽已改为仅在 Lite 过滤（见该文第 34、40 行），但基线 `56b6338` 时本仓测试尚未锁死 Native 同会话多轮工具声明不变性（已由 W3a / `ff477a2` 补齐保序修正与多轮回归测试）。
   3. `codemode` 超长返回：487 份返回中有 **168 份超过 20,000 字符**（波及 40 个会话），其中 42 份带宿主外层截断标记的返回合计 `1,690,283` 字符（波及 25 个会话）。
   4. `pi-subagents` 通知重复：348 条完成通知中 28 条含 workflow receipt，其中 **26 条（12 个会话）**在 `Return:` 与 `Child outputs:` 间存在至少 50 字符的规范化重复文本。
-  5. `pi-todo` 并行摩擦：103 次调用中 **20 次失败**（20 个会话），全因「最多一项 `in_progress`」（19 次显式传入多项进行中，15 次紧接下一条助手记录重提交；已向 `/public/scripts/pi-todo` 派单，尚未完成验收，见第 64 行）。
+  5. `pi-todo` 并行摩擦：103 次调用中 **20 次失败**（20 个会话），全因「最多一项 `in_progress`」（19 次显式传入多项进行中，15 次紧接下一条助手记录重提交；`bioShaun/pi-todo` 已于 `4716795` 合入并行多 `in_progress` 支持并同步至 `e61df78`，剩余仅待在留存原始会话日志的环境完成历史 20 份请求状态形状回放验收）。
 - **影响推断**：中等模型做 Root 后，单 token 单价下降，但大体积工具回显、重复完成通知、全量 diff 阅读与前缀缓存失守仍会推高会话总输入量与交接次数。
 
 ### 2.5 缺口五：Lite 与 Native 双轨维护及真实流量倒挂
@@ -76,9 +76,9 @@
 
 1. **不恢复插件侧任务账本与自动续跑架构**：不恢复 0.2 至 0.8 时期的持久化任务状态机或证据新鲜度审计（`docs/pi-planner-only-subtraction-plan.md` §2.1），不引入 `.omo/boulder.json` 进度表，不解析结构化子代理报告合同，不做空闲轮自动续跑或每条用户消息强制先规划（`CHANGELOG.md:11`）。
 2. **不重开 worker 多档廉价模型路由**：`docs/worker-tiers-evidence-2026-10-06.md`（第 16 行及第 6.10 节，第 346 至 354 行）盘点 194 次真实有效 worker 委派证明，简单执行任务（S 类）约占 16% 至 34%，全部改用廉价模型仅省总花费约 2%（低于预设 5% 门槛）。保持单档 worker，除非未来中等模型 Root 显著压低分母后，经同口径复算证明价差收益稳定跨过 5% 线。
-3. **不上调常驻提示词字符上限**：保持 `index.test.mjs:200` 的 `NATIVE_PROMPT_CHAR_CAP = 1_200` 与 `index.test.mjs:196` 的 Lite `plannerPrompt` `1,500` 字符上限不变（issue `#25`）。角色细则一律下沉至按需读取的 agent 定义或离线判断表。
+3. **不上调常驻提示词字符上限**：保持 `index.test.mjs:212` 的 `NATIVE_PROMPT_CHAR_CAP = 1_200` 与 `index.test.mjs:208` 的 Lite `plannerPrompt` `1,500` 字符上限不变（issue `#25`）。角色细则一律下沉至按需读取的 agent 定义或离线判断表。
 4. **不放宽 `architect` 只读契约与白名单测试守卫**：`agents/architect.md` 维持 `tools: read, grep, find, ls, contact_supervisor` 与 `acceptanceRole: read-only`，不开放 `bash`、`edit`、`write`；`contract.test.mjs:155-169, 188-197` 对 `architect` 工具白名单及追加 `bash` 的故障注入检查不得删改或弱化。
-5. **不静默修改既有测试断言**：凡因清理到期机制或调整提示词需要改动的既有断言（如 `index.test.mjs:190` 的 `expectedNativePrompt`、`index.test.mjs:113-116` 的 `briefDescription` 匹配），必须在对应实施票据中逐条单列「获授权修改断言清单」；新增任何运行时或契约守卫必须附带可触发失败的故障注入测试。
+5. **不静默修改既有测试断言**：凡因清理到期机制或调整提示词需要改动的既有断言（如 `index.test.mjs:202` 的 `expectedNativePrompt`、`index.test.mjs:125-128` 的 `briefDescription` 匹配），必须在对应实施票据中逐条单列「获授权修改断言清单」；新增任何运行时或契约守卫必须附带可触发失败的故障注入测试。
 
 ---
 
@@ -123,16 +123,16 @@
 - **四项机制的具体处置方案、字符释放量与联动清单**（基于基线 `56b6338` 实测）：
   1. `84e3519`（`handoff` `brief` 字段扩展；账本第 38 行建议：**撤回**）：
      - 代码改动：在 `index.ts:618` 的 `handoff` 工具 `brief` 参数描述中，移除 `approaches ruled out and why, `、`how it was verified (command -> result; mark anything not verified as unverified), ` 与 `known pitfalls, ` 三个子句；完整保留 `53499d7`、`be287c3`、`c335408` 已验证有效的授权来源分离条款与必填 `progress`。`NATIVE_PROMPT` 释放 `0` 字符（减少的是暴露 `handoff` 工具时的 schema token）。
-     - 获授权修改断言清单：移除 `index.test.mjs:113-116` 四条正则断言（`/approaches ruled out and why/`、`/command -> result/`、`/unverified/`、`/known pitfalls/`），保留 `index.test.mjs:112, 117-123` 及 `handoff.test.mjs` 全部既有断言（包括 `handoff.test.mjs:300` 对 wrapper 连续性文本的断言）。
+     - 获授权修改断言清单：移除 `index.test.mjs:125-128` 四条正则断言（`/approaches ruled out and why/`、`/command -> result/`、`/unverified/`、`/known pitfalls/`），保留 `index.test.mjs:124, 129-135` 及 `handoff.test.mjs` 全部既有断言（包括 `handoff.test.mjs:300` 对 wrapper 连续性文本的断言）。
      - 同步文档：`CHANGELOG.md`、`docs/pi-planner-only-subtraction-plan.md:38`「最终处置」列（`CONTEXT.md:26` 的连续性表述归属授权边界，核对后保持不变）。
   2. `f363b30`（`Native 任务粒度` 零触发条款；账本第 42 行建议：**撤回**）：
      - 代码改动：定位 `index.ts:30` 中由 `f363b30` 引入的两句（第 1 句「每次委派只交付一项可单独验收的成果……互不依赖且可分别验收的成果分开委派。」计 `74` 字符；第 2 句「子代理请求拆分或只交回部分结果时……缩范围时沿用原模型，仍失败再换模型。」计 `74` 字符）。鉴于 `.scratch/om36-review-lessons/findings.md:9` 曾记录过一次部分结果缩范围续用案例，严格按用户在 `#54` 的最终裁定粒度执行：若整段撤回则释放 **148** 字符（`NATIVE_PROMPT` 降至 `1,019` 字符），若仅撤回零触发子句则释放 **74** 字符（降至 `1,093` 字符）。
-     - 获授权修改断言清单：同步更新 `index.test.mjs:190` 的 `expectedNativePrompt` 字符串常量（该常量在 `index.test.mjs:918, 1058, 1062` 被引用），保留 `withinNativeCap`、`usesNativeArchitect` 及其故障注入断言不变。
+     - 获授权修改断言清单：同步更新 `index.test.mjs:202` 的 `expectedNativePrompt` 字符串常量（该常量在 `index.test.mjs:935, 1113, 1117` 被引用），保留 `withinNativeCap`、`usesNativeArchitect` 及其故障注入断言不变。
      - 同步文档：`README.md:118`、`README.zh-CN.md:99`、`CHANGELOG.md`、`docs/pi-planner-only-subtraction-plan.md:42`「最终处置」列。
   3. `8db3e6c`（Native 局部任务例外；账本第 39 行建议：**保留-仅工程**）：
-     - 分支方案：若用户裁定「保留」，运行时代码与测试零改动，仅更新 `docs/pi-planner-only-subtraction-plan.md:39`「最终处置」列，并在 W5 中继续观察；若用户按「到期无轮次/成本量化证据则撤回」裁定「撤回」，则移除 `index.ts:30` 的局部例外句（`79` 字符）并调整前后衔接词，净释放约 **80** 字符，同步更新 `index.test.mjs:190` `expectedNativePrompt`、`.scratch/native-root-dispatch/spec.md` 第 1 节、`README.md:118`、`README.zh-CN.md:99`、`CHANGELOG.md` 与账本第 39 行。
+     - 分支方案：若用户裁定「保留」，运行时代码与测试零改动，仅更新 `docs/pi-planner-only-subtraction-plan.md:39`「最终处置」列，并在 W5 中继续观察；若用户按「到期无轮次/成本量化证据则撤回」裁定「撤回」，则移除 `index.ts:30` 的局部例外句（`79` 字符）并调整前后衔接词，净释放约 **80** 字符，同步更新 `index.test.mjs:202` `expectedNativePrompt` 与 `index.test.mjs:221-225` 的 `nativeReadmeRow` 局部任务例外正则断言（PR `#61` 锁步守卫）、`.scratch/native-root-dispatch/spec.md` 第 1 节、`README.md:118`、`README.zh-CN.md:99`、`CHANGELOG.md` 与账本第 39 行。
   4. `e44bdef`（同状态修复合并与锁/并发前置独立审查；账本第 43 行建议：**保留-仅工程**）：
-     - 分支方案：若用户裁定「保留」，运行时代码与测试零改动，仅更新 `docs/pi-planner-only-subtraction-plan.md:43`；若用户裁定「撤回并发审查子句或整段」，对应 `index.ts:30` 中同状态修复合并句（`48` 字符）与并发前置审查及导出句（`142` 字符，其中并发审查 `87` 字符、范围与导出说明 `55` 字符），按裁定范围释放 **87 至 190** 字符，同步更新 `index.test.mjs:190` `expectedNativePrompt`、`README.md:118`、`README.zh-CN.md:99`、`CHANGELOG.md` 与账本第 43 行。
+     - 分支方案：若用户裁定「保留」，运行时代码与测试零改动，仅更新 `docs/pi-planner-only-subtraction-plan.md:43`；若用户裁定「撤回并发审查子句或整段」，对应 `index.ts:30` 中同状态修复合并句（`48` 字符）与并发前置审查及导出句（`142` 字符，其中并发审查 `87` 字符、范围与导出说明 `55` 字符），按裁定范围释放 **87 至 190** 字符，同步更新 `index.test.mjs:202` `expectedNativePrompt`、`README.md:118`、`README.zh-CN.md:99`、`CHANGELOG.md` 与账本第 43 行。
 - **W2a 验收标准**：先仅修改获授权测试断言并验证红灯输出，再修改 `index.ts` 与文档并跑通 `TMPDIR=/project/tmp npm run test:release`（或 `test:release:isolated`）；确认未触碰任何未获 `#54` 授权的断言。
 
 #### W2b：阶段三 4 行新机制的只读离线取证
@@ -170,11 +170,11 @@
 
 - **§0 准入依据**：针对 60/112 个 Native 会话触发 `handoff` 的高上下文增速（`docs/native-week-2026-11-18.md:20`），按职责归属在源头消减无效上下文注入，避免在 `pi-planner-only` 内堆砌越界补丁。
 - **跨仓协同边界（不在本仓重复造轮子）**：
-  1. **`pi-todo` 并行运行态验收（归属 `/public/scripts/pi-todo`）**：跟进 `docs/native-week-2026-11-18.md:50, 64` 已派单改造，用历史 20 份多 `in_progress` 失败请求的状态形状做回放验收，确保并行子任务期间不再因单焦点限制报错重提，单任务与 `blocked` 语义不退化。
+  1. **`pi-todo` 并行运行态验收（归属 `bioShaun/pi-todo`）**：`bioShaun/pi-todo` 已于 `4716795`（2026-11-18）合入并行多 `in_progress` 支持并同步至 `e61df78`（详见 `docs/native-week-2026-11-18.md:50, 64`）；剩余仅待在留存原始会话日志的环境，用历史 20 份多 `in_progress` 失败请求的状态形状做回放验收，确认单任务与 `blocked` 语义不退化。
   2. **`pi-subagents` workflow 完成通知去重（归属 `pi-subagents`）**：依据 `docs/native-week-2026-11-18.md:52` 的 26/28 重叠样本，向 `pi-subagents` 上游（其 `src/runs/background/notify.js`）提交去重建议：同一通知内 `Return:` 已包含的段落不在 `Child outputs:` 重复展开，同时严格保留各子项终态、独有结论、失败原因、产物路径及 supervisor 请求，不吞唤醒事件。
   3. **宿主 `codemode` 批量长输出摘要化（归属 Pi 宿主层）**：依据 `docs/native-week-2026-11-18.md:51` 的 168/487 超 `20,000` 字符样本，向宿主提议批量读/执行默认输出短摘要（子调用状态、首个错误、完整输出路径，支持按需展开），以同批样本离线核验首屏字符降幅、额外读取轮数与错误保留率。
 - **本仓侧实验性验收约定（写入 `.scratch/native-root-dispatch/spec.md` 试用，零代码改动）**：
-  - 在不违背「Root 按真实 diff 与检查输出验收，不信子代理自述」的前提下，于 `.scratch/native-root-dispatch/spec.md` 第 3、7 节区分改动规模：小范围改动由 Root 直接读取完整 diff 与测试输出；跨多文件或大体积改动（例如 `git diff --stat` 显示范围较大或超过 `32 KiB`）时，Root 先看 `git diff --stat` 与测试退出码，再委派挂载了 `reviewer-git.ts`（`git_review` 只读分页工具，通过 `scripts/check-reviewer-config.mjs` 校验）的独立 `reviewer` 通读全部分页并返回带文件与符号定位的审查报告，Root 仅定点展开可疑切片与关键接口核实。
+  - 在不违背「Root 按真实 diff 与检查输出验收，不信子代理自述」的前提下，于 `.scratch/native-root-dispatch/spec.md` 第 3、7 节区分改动规模：小范围改动由 Root 直接读取完整 diff 与测试输出；跨多文件或大体积改动（例如 `git diff --stat` 显示范围较大或超过 `32 KiB`）时，Root 先看 `git diff --stat` 与测试退出码，再委派挂载了 `reviewer-git.ts`（`git_review` 只读分页工具，需宿主机 Git >= 2.45，并通过 `scripts/check-reviewer-config.mjs` 校验）的独立 `reviewer` 通读全部分页并返回带文件与符号定位的审查报告，Root 仅定点展开可疑切片与关键接口核实。
 - **W4 验收标准**：跨仓改动在各自仓库闭环；本仓分层 diff 验收约定试用满一个自然窗口后，结合 W2b 脚本核对同规模任务的 `handoff` 触发间隔与漏检情况，证实有益则保留，否则从派工表撤回。
 
 ### 4.5 W5：中长期架构收敛评估（Lite 与 Native 的终局关系）
@@ -211,18 +211,18 @@ flowchart LR
   W3b -.-> W5
 ```
 
-说明：`W1`（零常驻成本补齐规范断层与收敛门闩）与 `W3a`（本仓工具列表稳定性回归测试）均无外部阻塞，作为第一批立即并行推进；`W2a` 严格等待用户在 `#54` 给出最终处置；`W2b` 待 `W1` 落地并积累阶段三自然会话后执行；`W3b` 取决于 `pi-subagents` 上游可选字段协同（虚线表示对 `W5` 为辅助输入而非硬阻塞）；`W5` 在 `W2a` 与 `W2b` 证据齐备后做终局收敛裁决。
+说明：`W1`（零常驻成本补齐规范断层与收敛门闩）与 `W3a`（本仓工具列表稳定性回归测试）均无外部阻塞，已于 `ff477a2` 完成；`W2a` 严格等待用户在 `#54` 给出最终处置；`W2b` 随 `W1` 落地与本机 `~/.pi` 实装后从 `2026-11-29` 起积累阶段三自然会话；`W3b` 取决于 `pi-subagents` 上游可选字段协同（虚线表示对 `W5` 为辅助输入而非硬阻塞）；`W5` 在 `W2a` 与 `W2b` 证据齐备后做终局收敛裁决。
 
 ### 5.2 工作包与独立拆票汇总表
 
-按 `docs/agents/issue-tracker.md` 规范，后续正式拆票时在 `.scratch/stage3-orchestration-polish/issues/` 下按一票一文件创建（下表路径均为拟建票据，本次未创建）：
+按 `docs/agents/issue-tracker.md` 规范，已按一票一文件创建于 `.scratch/stage3-orchestration-polish/issues/` 下，各票当前状态与验收门禁如下：
 
-| 工作包 | 所属仓库 | 前置条件 | 改运行时代码 | 建议拆票（`.scratch/stage3-orchestration-polish/issues/` 拟建路径与标题） | 核心验收门禁 |
+| 工作包 | 所属仓库 | 前置条件 | 改运行时代码 | 拆票路径、状态与标题（`.scratch/stage3-orchestration-polish/issues/`） | 核心验收门禁 |
 |---|---|---|---|---|---|
-| W1 | `pi-planner-only` | 无（最优先） | 否（仅改 `agents/architect.md` 与 `.scratch/native-root-dispatch/spec.md`） | `01-architect-contract-and-plan-gates.md`：同步 `architect` 派工规范、前置冻结验证断言模板与审方案偏批准门闩 | `NATIVE_PROMPT` 保持 `1,167` 字符不变；`contract.test.mjs` 白名单及 `bash` 故障注入全绿；`TMPDIR=/project/tmp npm run test:release`（或 `:isolated`）通过 |
-| W3a | `pi-planner-only` | 无（可与 W1 并行） | 视保序核查而定（主改测试，必要时最小保序修正） | `02-native-tool-list-stability-guard.md`：新增同会话多轮工具声明稳定性回归测试与故障注入 | `index.test.mjs` 与 `host-runtime.test.mjs` 连续多轮工具集及顺序恒等、第 2 轮起零 `setActiveTools` 调用、漂移故障注入可红灯捕获；发布门禁全绿 |
-| W2a | `pi-planner-only` | 用户在 issue `#54` 填入 4 行到期项最终处置 | 是（按裁定精简 `index.ts` 对应条款） | `03-s0-provisional-expiry-cleanup.md`：按 `#54` 最终裁定清理 `2026-12-15` 到期暂定机制并同步断言与文档 | 仅改动单列的获授权断言；先验红灯再改实现；`README.md`、`README.zh-CN.md`、`CHANGELOG.md` 与 `docs/pi-planner-only-subtraction-plan.md` §0.1 同步；发布门禁全绿 |
-| W2b | `pi-planner-only`（只读扫本机日志） | W1 落地并积累阶段三真实 Native 会话 | 否（本机只读扫描，入仓仅改文档台账） | `04-stage3-session-evidence-scan.md`：采集阶段三 6 项真实会话指标并回填 §0.1 末尾 4 行证据指针 | 零模型调用、临时文件置于 `/project/tmp` 或私有证据目录、入仓摘要零客户路径泄漏、明确注明窗口与分母 |
-| W3b | `pi-subagents` + `pi-planner-only` | 上游 `pi-subagents` 合入向后兼容的 `cost` RPC `byAgent` 可选字段 | 是（`index.ts` 状态查询与 `/planner-only status` 通知） | `05-native-per-agent-cost-rpc.md`：接入 `cost` RPC 可选 `byAgent` 汇总并在 `/planner-only status` 展示分角色下界 | 底部状态栏保持单行不膨胀；缺 `byAgent` 或局部非法时无损退回 `childTotal`；补齐 `index.test.mjs` 与 `contract.test.mjs` 故障注入测试 |
-| W4 | `pi-todo` / `pi-subagents` / 宿主 `codemode` + 本仓派工表 | 跨仓项各自独立；本仓约定依赖 W1，效果复核依赖 W2b | 本仓否（跨仓改动归各自仓库） | `06-context-growth-cross-repo-and-diff-triage.md`：跟进周边三项上下文降噪改造并试用大范围 diff 分页审查分流 | 本仓不新增越界包装器；`pi-todo` 20 份历史状态形状回放通过；一个窗口后复核 `handoff` 触发间隔决定去留 |
-| W5 | `pi-planner-only` | W2a、W2b 完成（W3b 可选参考） | 评估期否（后续若切换默认模式或加开关需另立票获批） | `07-native-lite-convergence-decision.md`：评估 Native 可选禁写护栏必要性并裁决 Lite 维护冻结与默认模式 | 无自然越界事故时不跑付费实验、不加新开关；若满足双窗口 `≥95%` Native 等判据，输出 Lite 维护冻结提案交用户确认 |
+| W1 | `pi-planner-only` | 无（最优先） | 否（仅改 `agents/architect.md` 与 `.scratch/native-root-dispatch/spec.md`） | `01-architect-contract-and-plan-gates.md`（`done`）：同步 `architect` 派工规范、前置冻结验证断言模板与审方案偏批准门闩 | `NATIVE_PROMPT` 保持 `1,167` 字符不变；`contract.test.mjs` 白名单及 `bash` 故障注入全绿；`TMPDIR=/project/tmp npm run test:release`（或 `:isolated`）通过 |
+| W3a | `pi-planner-only` | 无（可与 W1 并行） | 视保序核查而定（主改测试，必要时最小保序修正） | `02-native-tool-list-stability-guard.md`（`done`）：新增同会话多轮工具声明稳定性回归测试与故障注入 | `index.test.mjs` 与 `host-runtime.test.mjs` 连续多轮工具集及顺序恒等、`session_start` 后零 `setActiveTools` 重写、漂移故障注入可红灯捕获；发布门禁全绿 |
+| W2a | `pi-planner-only` | 用户在 issue `#54` 填入 4 行到期项最终处置 | 是（按裁定精简 `index.ts` 对应条款） | `03-s0-provisional-expiry-cleanup.md`（`needs-info`）：按 `#54` 最终裁定清理 `2026-12-15` 到期暂定机制并同步断言与文档 | 仅改动单列的获授权断言；先验红灯再改实现；`README.md`、`README.zh-CN.md`、`CHANGELOG.md` 与 `docs/pi-planner-only-subtraction-plan.md` §0.1 同步；发布门禁全绿 |
+| W2b | `pi-planner-only`（只读扫本机日志） | W1 落地并积累阶段三真实 Native 会话（2026-11-29 起算） | 否（本机只读扫描，入仓仅改文档台账） | `04-stage3-session-evidence-scan.md`（`needs-info`）：采集阶段三 6 项真实会话指标并回填 §0.1 末尾 4 行证据指针 | 零模型调用、临时文件置于 `/project/tmp` 或私有证据目录、入仓摘要零客户路径泄漏、明确注明窗口与分母 |
+| W3b | `pi-subagents` + `pi-planner-only` | 上游 `pi-subagents` 合入向后兼容的 `cost` RPC `byAgent` 可选字段 | 是（`index.ts` 状态查询与 `/planner-only status` 通知） | `05-native-per-agent-cost-rpc.md`（`ready-for-human`）：接入 `cost` RPC 可选 `byAgent` 汇总并在 `/planner-only status` 展示分角色下界 | 底部状态栏保持单行不膨胀；缺 `byAgent` 或局部非法时无损退回 `childTotal`；补齐 `index.test.mjs` 与 `contract.test.mjs` 故障注入测试 |
+| W4 | `pi-todo` / `pi-subagents` / 宿主 `codemode` + 本仓派工表 | 跨仓项各自独立；本仓约定依赖 W1，效果复核依赖 W2b | 本仓否（跨仓改动归各自仓库） | `06-context-growth-cross-repo-and-diff-triage.md`（`ready-for-human`）：跟进周边三项上下文降噪改造并试用大范围 diff 分页审查分流 | 本仓不新增越界包装器；`pi-todo` 20 份历史状态形状回放通过；一个窗口后复核 `handoff` 触发间隔决定去留 |
+| W5 | `pi-planner-only` | W2a、W2b 完成（W3b 可选参考） | 评估期否（后续若切换默认模式或加开关需另立票获批） | `07-native-lite-convergence-decision.md`（`ready-for-human`）：评估 Native 可选禁写护栏必要性并裁决 Lite 维护冻结与默认模式 | 无自然越界事故时不跑付费实验、不加新开关；若满足双窗口 `≥95%` Native 等判据，输出 Lite 维护冻结提案交用户确认 |

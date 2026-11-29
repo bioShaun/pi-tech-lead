@@ -24,3 +24,4 @@ Source: `../spec.md` W2b。
 ## Comments
 
 - 2026-11-28：01 已完成，流程性前置解除；但仍需等待落地后的真实阶段三 Native 会话积累到可统计窗口。当前未启动扫描，未调用模型。
+- 2026-11-29：本机 ~/.pi 已完成阶段三实装（pi-planner-only 更新至最新 main，architect 配置为 tcuni-claude/claude-opus-5-5:high，默认新会话模式切为 native），阶段三真实会话观测窗口自 2026-11-29 起算。后续编写扫描脚本时须一并修正 #54 记录的两处旧口径问题：M8 race 改用词边界 `\brace\b` 避免匹配 trace，并同时扫描 Native 下的 subagent 调用而非仅扫 Lite delegate。

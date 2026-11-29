@@ -83,6 +83,7 @@ Configure `subagents.agentOverrides` in `~/.pi/agent/settings.json`:
 {
   "subagents": {
     "agentOverrides": {
+      "architect": { "model": "provider/strong-model", "thinking": "high" },
       "worker":   { "model": "provider/cheap-model", "thinking": "medium" },
       "scout":    { "model": "provider/cheap-model", "thinking": "low" },
       "planner-validator": { "model": "provider/mid-model", "thinking": "medium" },
@@ -94,7 +95,7 @@ Configure `subagents.agentOverrides` in `~/.pi/agent/settings.json`:
 
 The delegate result names the model the host actually ran.
 
-Move or copy any existing `oracle` tuning intended for Lite validation deliberately to `planner-validator`. The `oracle` override now affects oracle/advisor consultations only; it is not a fallback for Lite validation. Native Root's prompt routes plan contracts to `architect`. Without a `planner-validator` model override, the agent inherits `subagents.defaultModel`, or the parent model when that is absent. Checks may create test or build artifacts; the validator is not an OS sandbox.
+Move or copy any existing `oracle` tuning intended for Lite validation deliberately to `planner-validator`. The `oracle` override now affects oracle/advisor consultations only; it is not a fallback for Lite validation. Native Root's prompt routes plan contracts to `architect`. Without an `architect` model override, it likewise inherits `subagents.defaultModel` (or the parent model when that is absent), so set an explicit override when Root runs on a mid-tier orchestrator model. Without a `planner-validator` model override, the agent inherits `subagents.defaultModel`, or the parent model when that is absent. Checks may create test or build artifacts; the validator is not an OS sandbox.
 
 The builtin `scout` writes an output file (`context.md`) whose content replaces its final message as the explorer report. The explorer task text accounts for this; adding `"output": false` to the `scout` override turns the file off.
 

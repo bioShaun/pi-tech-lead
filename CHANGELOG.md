@@ -2,6 +2,8 @@
 
 ## 0.9.0-lite.0 - unreleased
 
+- Docs and stage-three polish sync: `CONTEXT.md` now defines the packaged `architect` role, `README.md` and `README.zh-CN.md` include `architect` in the `subagents.agentOverrides` example with fallback notes, `index.test.mjs` locks zero `setActiveTools` rewrites from the first `before_agent_start` round after `session_start`, and `.scratch/stage3-orchestration-polish/` aligns ticket statuses, `index.test.mjs` line references, and `pi-todo` upstream status.
+
 - Docs: the English README Native mode table now includes the local-task exception and first-draft rule already present in `NATIVE_PROMPT` and README.zh-CN (`8622b9a`).
 
 - Native tool declaration stability and plan-contract convergence: Native mode now preserves an existing `handoff` tool's host position instead of moving it to the end, with fake-host three-round and real Pi 1.7.0 two-turn regression coverage. The packaged read-only `architect` prompt and `.scratch/native-root-dispatch/spec.md` now freeze falsifiable validation before implementation steps, use checkable plan steps, limit CLEAR/UNCLEAR supervisor questions to owner decisions, and record the approval-leaning one-pass plan-review gate. `NATIVE_PROMPT` remains 1,167 characters.

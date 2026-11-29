@@ -19,3 +19,4 @@ Source: `../spec.md` W4。
 ## Comments
 
 - 2026-11-28：本仓零代码部分已随 01 落地：`.scratch/native-root-dispatch/spec.md` 第 3、7 节已写入分层 diff 验收与 `reviewer-git` 分页审查任务包约定。跨仓 `pi-todo`、`pi-subagents`、宿主 `codemode` 部分未越权执行；效果仍需在一个自然窗口后结合 04 扫描复核。
+- 2026-11-29：核实 `bioShaun/pi-todo` 已于 `4716795` 合入并行多 `in_progress` 支持（本机 `~/.pi` 与 `/home/glx/scripts/pi-todo` 均已同步至 `e61df78`），且本机已配置 Git >= 2.45 使 `reviewer-git.ts` 分页路径可用；待在留存原始会话日志的环境完成 20 份历史请求形状回放，并继续跟进 `pi-subagents` 与宿主 `codemode` 上游项。

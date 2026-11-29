@@ -13,7 +13,7 @@ One Root session's choice of Off, Native, or Lite delegation behavior.
 The extension contributes no delegation instructions or active execution tools.
 
 **Native**:
-The neutral instruction, with delegation and child lifecycle owned by pi-subagents, observational usage accounting, and shared context warnings and Root handoff. No Lite delegation or Git tools or strict control behavior.
+The role-routed instruction, with delegation and child lifecycle owned by pi-subagents, observational usage accounting, and shared context warnings and Root handoff. Plan contracts go to the packaged `architect` agent; no Lite delegation or Git tools or strict control behavior.
 
 **Lite**:
 The extension's guided delegation interface, change summaries, optional strict behavior, and acceptance by Root. The Root/child/role contract below applies here.
@@ -37,6 +37,9 @@ A child that runs checks and reports each command with its exit code. Runs as th
 
 **Reviewer**:
 A read-only child that inspects changes with no shell and no cwd lock, ending with a verdict. Runs as the builtin `reviewer` agent. Optional `base` inlines a clean committed `base...HEAD` diff (up to 32 KiB); larger committed ranges can use the optional `reviewer-git.ts` `git_review` extension when mounted via `subagentOnlyExtensions`.
+
+**Architect**:
+A read-only child in Native mode that explores in fresh context and drafts or revises a citable plan contract without editing files or running shell commands. Runs as the package `architect` agent (`agents/architect.md`); the builtin `oracle` agent remains available separately as a fork-context decision-consistency advisor.
 
 **Delegation**:
 One `delegate` call: one request, one terminal (or a stop Root could not confirm). Root judges it by the Git summary and check output, not by the child's own claims. Rework is a new delegation carrying the previous report and the fixes.

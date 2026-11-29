@@ -65,6 +65,7 @@ Native Root 异步等待子代理时，其提示缓存可能过期。本地测�
 {
   "subagents": {
     "agentOverrides": {
+      "architect": { "model": "provider/strong-model", "thinking": "high" },
       "worker":   { "model": "provider/cheap-model", "thinking": "medium" },
       "scout":    { "model": "provider/cheap-model", "thinking": "low" },
       "planner-validator": { "model": "provider/mid-model", "thinking": "medium" },
@@ -76,7 +77,7 @@ Native Root 异步等待子代理时，其提示缓存可能过期。本地测�
 
 delegate 的结果里会写出宿主实际使用的模型。
 
-请有意识地将原先用于 Lite 验证的 `oracle` 配置移动或复制到 `planner-validator`。`oracle` 配置现在仅影响 oracle/advisor 咨询，不作为 Lite 验证的后备配置。Native Root 的提示词将方案契约交给 `architect`。未配置 `planner-validator` 模型时，它继承 `subagents.defaultModel`，若后者也未配置则继承父模型。检查可能产生测试或构建产物；validator 不是操作系统沙箱。
+请有意识地将原先用于 Lite 验证的 `oracle` 配置移动或复制到 `planner-validator`。`oracle` 配置现在仅影响 oracle/advisor 咨询，不作为 Lite 验证的后备配置。Native Root 的提示词将方案契约交给 `architect`。未配置 `architect` 模型时，它同样继承 `subagents.defaultModel`（若后者也未配置则继承父模型）；当 Root 使用中等模型编排时，请显式为 `architect` 指定强模型。未配置 `planner-validator` 模型时，它继承 `subagents.defaultModel`，若后者也未配置则继承父模型。检查可能产生测试或构建产物；validator 不是操作系统沙箱。
 
 内置 `scout` 会写一个输出文件（`context.md`），其内容会替代它的最终回复成为 explorer 报告。explorer 的任务说明已考虑这一点；在 `scout` 的 override 里加 `"output": false` 可关闭该文件。
 

@@ -953,15 +953,14 @@ try {
 				: ["read", "subagents_enable", "subagent", "bash", "edit", "write"];
 		const selectedRounds = [];
 		const activeRounds = [];
-		let writesAfterFirstRound;
+		const writesAfterSessionStart = stable.activeToolWrites.length;
 		for (let round = 0; round < 3; round++) {
 			const event = { systemPrompt: "B", systemPromptOptions: { selectedTools: [...selectedInput] } };
 			await stable.handlers.get("before_agent_start")(event, stable.ctx);
 			assert.deepEqual(event.systemPromptOptions.selectedTools, expectedSelected, `${mode} selectedTools round ${round + 1}`);
 			selectedRounds.push([...event.systemPromptOptions.selectedTools]);
 			activeRounds.push([...stable.active()]);
-			if (round === 0) writesAfterFirstRound = stable.activeToolWrites.length;
-			else assert.equal(stable.activeToolWrites.length, writesAfterFirstRound, `${mode} must not rewrite active tools after the first stable round`);
+			assert.equal(stable.activeToolWrites.length, writesAfterSessionStart, `${mode} must not rewrite active tools after session_start`);
 		}
 		assertStableToolRounds(selectedRounds);
 		assertStableToolRounds(activeRounds);
@@ -969,6 +968,8 @@ try {
 			const drifted = [...selectedRounds[0]];
 			drifted.push(drifted.shift());
 			assert.throws(() => assertStableToolRounds([selectedRounds[0], drifted, selectedRounds[0]]), /tool round 2 drifted/, "fault injection: reordered tools must trip the stability guard");
+			stable.pi.setActiveTools([...stable.active()]);
+			assert.notEqual(stable.activeToolWrites.length, writesAfterSessionStart, "fault injection: an extra setActiveTools write on any round must advance activeToolWrites");
 		}
 	}
 	process.env.PI_PLANNER_ONLY_STRICT = "1";
