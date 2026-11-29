@@ -2,7 +2,7 @@
 
 日期：2026-11-28
 基线：`main` `56b6338`（含阶段三角色落地提交 `6a3834f`），并对照 `docs/orchestration-evolution.md` 与 `docs/research-planner-split-prior-art-2026-11-28.md`
-状态：**执行中**（2026-11-29：W1、W3a、W4 本仓派工表约定及本机 `~/.pi` `architect` 配置已完成；W2a/W2b/W3b/W4 跨仓回放与上游部分/W5 仍按票据推进）
+状态：**执行中**（2026-11-29：W1、W3a、W3b（基于 `pi-subagents` 既有 `cost` RPC `children[]`）、W4 本仓派工表约定及本机 `~/.pi` `architect` 配置已完成；W2a/W2b/W4 跨仓回放与上游部分/W5 仍按票据推进）
 
 ## 1. 文档元数据与授权边界
 
@@ -223,6 +223,6 @@ flowchart LR
 | W3a | `pi-planner-only` | 无（可与 W1 并行） | 视保序核查而定（主改测试，必要时最小保序修正） | `02-native-tool-list-stability-guard.md`（`done`）：新增同会话多轮工具声明稳定性回归测试与故障注入 | `index.test.mjs` 与 `host-runtime.test.mjs` 连续多轮工具集及顺序恒等、`session_start` 后零 `setActiveTools` 重写、漂移故障注入可红灯捕获；发布门禁全绿 |
 | W2a | `pi-planner-only` | 用户在 issue `#54` 填入 4 行到期项最终处置 | 是（按裁定精简 `index.ts` 对应条款） | `03-s0-provisional-expiry-cleanup.md`（`needs-info`）：按 `#54` 最终裁定清理 `2026-12-15` 到期暂定机制并同步断言与文档 | 仅改动单列的获授权断言；先验红灯再改实现；`README.md`、`README.zh-CN.md`、`CHANGELOG.md` 与 `docs/pi-planner-only-subtraction-plan.md` §0.1 同步；发布门禁全绿 |
 | W2b | `pi-planner-only`（只读扫本机日志） | W1 落地并积累阶段三真实 Native 会话（2026-11-29 起算） | 否（本机只读扫描，入仓仅改文档台账） | `04-stage3-session-evidence-scan.md`（`needs-info`）：采集阶段三 6 项真实会话指标并回填 §0.1 末尾 4 行证据指针 | 零模型调用、临时文件置于 `/project/tmp` 或私有证据目录、入仓摘要零客户路径泄漏、明确注明窗口与分母 |
-| W3b | `pi-subagents` + `pi-planner-only` | 上游 `pi-subagents` 合入向后兼容的 `cost` RPC `byAgent` 可选字段 | 是（`index.ts` 状态查询与 `/planner-only status` 通知） | `05-native-per-agent-cost-rpc.md`（`ready-for-human`）：接入 `cost` RPC 可选 `byAgent` 汇总并在 `/planner-only status` 展示分角色下界 | 底部状态栏保持单行不膨胀；缺 `byAgent` 或局部非法时无损退回 `childTotal`；补齐 `index.test.mjs` 与 `contract.test.mjs` 故障注入测试 |
+| W3b | `pi-planner-only`（消费 `pi-subagents` 既有 `cost` v1 RPC `children[]`） | 无（公开 RPC 已返回） | 是（`native-role-bar.ts` 与 `index.ts` `belowEditor` 双比例条及 `/planner-only status` 明细） | `05-native-per-agent-cost-rpc.md`（`done`）：仅 Native 下接入 `children[]` 分角色 token/cost 占比微件与状态明细 | 底部 `setStatus` 保持单行不膨胀；畸形 child 隔离回退；仅 Native 挂载、切换/清空立即卸除；`native-role-bar.test.mjs`、`index.test.mjs`、`contract.test.mjs` 全绿 |
 | W4 | `pi-todo` / `pi-subagents` / 宿主 `codemode` + 本仓派工表 | 跨仓项各自独立；本仓约定依赖 W1，效果复核依赖 W2b | 本仓否（跨仓改动归各自仓库） | `06-context-growth-cross-repo-and-diff-triage.md`（`ready-for-human`）：跟进周边三项上下文降噪改造并试用大范围 diff 分页审查分流 | 本仓不新增越界包装器；`pi-todo` 20 份历史状态形状回放通过；一个窗口后复核 `handoff` 触发间隔决定去留 |
 | W5 | `pi-planner-only` | W2a、W2b 完成（W3b 可选参考） | 评估期否（后续若切换默认模式或加开关需另立票获批） | `07-native-lite-convergence-decision.md`（`ready-for-human`）：评估 Native 可选禁写护栏必要性并裁决 Lite 维护冻结与默认模式 | 无自然越界事故时不跑付费实验、不加新开关；若满足双窗口 `≥95%` Native 等判据，输出 Lite 维护冻结提案交用户确认 |

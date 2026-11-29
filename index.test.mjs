@@ -11,6 +11,7 @@ delete process.env.PI_PLANNER_ONLY_MODE;
 delete process.env.PI_PLANNER_ONLY_STRICT;
 delete process.env.PI_SUBAGENT_CHILD;
 const { default: plannerOnly, MAX_COMMIT_MESSAGE_CHARS, OFF_MARKER, MODE_PREFERENCE, HANDOFF_PREFERENCE, NATIVE_PROMPT, PlannerSession, formatTotals, plannerPrompt, rootUsageOf, initialMode, handoffMode } = await import("./index.ts");
+const { ROLE_WIDGET_KEY } = await import("./native-role-bar.ts");
 
 // The heat stops the fake theme serves (grok-open colors); the expectations below are fixed points of the ramp.
 const HEAT_COOL = { kind: "rgb", r: 122, g: 162, b: 247 };
@@ -46,6 +47,7 @@ function fakePi(initialActive = ["read", "bash", "edit", "write"], exec = async 
 	const notes = [];
 	const statuses = [];
 	const statusColors = [];
+	const widgets = [];
 	const sentMessages = [];
 	const sentUserMessages = [];
 	const queuedSteers = [];
@@ -78,14 +80,15 @@ function fakePi(initialActive = ["read", "bash", "edit", "write"], exec = async 
 	const ctx = {
 		cwd: "/w",
 		hasUI: true,
+		...(options.uiMode ? { mode: options.uiMode } : {}),
 		isIdle: () => true,
 		sessionManager: { getSessionId: () => sessionId, getSessionFile: () => "/sessions/previous.jsonl", getBranch: () => branch },
 		newSession: async (opts) => { sessionCalls.push(opts); activeModel = options.replacementModel ?? { provider: "provider-b", id: "model-b" }; activeThinking = options.replacementThinking ?? "medium"; actionInstances.at(-1).stale = true; staleContext = Boolean(options.throwAfterReplacement); pi = makePi(); plannerOnly(pi); if (options.startReplacement) { branch = []; replaced.sessionManager = ctx.sessionManager; await handlers.get("session_start")({ reason: "new" }, ctx); } try { await opts.withSession(replaced); } catch (error) { withSessionError = error; throw error; } if (options.throwAfterReplacement) throw new Error("post-replacement boom"); return {}; },
 		get model() { return activeModel; },
 		get thinkingLevel() { return activeThinking; },
-		ui: { setStatus: (k, v) => statuses.push(v), notify: (m) => { if (staleContext) { staleContext = false; throw new Error("This extension ctx is stale"); } notes.push(m); }, theme: options.legacyTheme ? { fg: (c, s) => { statusColors.push(c); return s; } } : { fg: (c, s) => { statusColors.push(c); return s; }, style: (s, opts) => { statusColors.push(opts.fg); return s; }, colors: { accent: HEAT_COOL, warning: HEAT_MID, error: HEAT_HOT } } },
+		ui: { ...(options.withWidget ? { setWidget: (k, content, opts) => widgets.push({ key: k, content, options: opts }) } : {}), setStatus: (k, v) => statuses.push(v), notify: (m) => { if (staleContext) { staleContext = false; throw new Error("This extension ctx is stale"); } notes.push(m); }, theme: options.legacyTheme ? { fg: (c, s) => { statusColors.push(c); return s; } } : { fg: (c, s) => { statusColors.push(c); return s; }, style: (s, opts) => { statusColors.push(opts.fg); return s; }, colors: { accent: HEAT_COOL, warning: HEAT_MID, error: HEAT_HOT } } },
 	};
-	return { get pi() { return pi; }, get withSessionError() { return withSessionError; }, tools, handlers, commands, events, ctx, notes, statuses, statusColors, sentMessages, sentUserMessages, sessionCalls, replaced, queuedSteers, queuedNextTurn, modelRequests, toolBoundary: () => { modelRequests.push(...queuedSteers.splice(0)); }, userRun: () => { modelRequests.push(...queuedNextTurn.splice(0)); }, active: () => active, activeToolWrites, appended, activeModel: () => activeModel, activeThinking: () => activeThinking, lastSetModel: () => actionInstances.at(-1).lastSetModel, oldModelCalls: () => actionInstances[0].modelCalls, setSource: (model, thinking = activeThinking) => { activeModel = model; activeThinking = thinking; }, branch: (entries) => { branch = entries; }, sessionId: (id) => { sessionId = id; } };
+	return { get pi() { return pi; }, get withSessionError() { return withSessionError; }, tools, handlers, commands, events, ctx, notes, statuses, statusColors, widgets, sentMessages, sentUserMessages, sessionCalls, replaced, queuedSteers, queuedNextTurn, modelRequests, toolBoundary: () => { modelRequests.push(...queuedSteers.splice(0)); }, userRun: () => { modelRequests.push(...queuedNextTurn.splice(0)); }, active: () => active, activeToolWrites, appended, activeModel: () => activeModel, activeThinking: () => activeThinking, lastSetModel: () => actionInstances.at(-1).lastSetModel, oldModelCalls: () => actionInstances[0].modelCalls, setSource: (model, thinking = activeThinking) => { activeModel = model; activeThinking = thinking; }, branch: (entries) => { branch = entries; }, sessionId: (id) => { sessionId = id; } };
 }
 
 function assertStableToolRounds(rounds) {
@@ -1329,6 +1332,127 @@ try {
 	// Status bar text does NOT contain role breakdown (existing fee/tokens text intact)
 	const statusBar = h.statuses.at(-1);
 	assert.doesNotMatch(statusBar, /Role stats|calls|runs/);
+	assert.equal(h.widgets.length, 0);
+}
+
+// Native per-role token & cost share belowEditor widget and status breakdown (Native only).
+{
+	process.env.PI_PLANNER_ONLY_MODE = "native";
+	try {
+		const tuiUi = fakePi(undefined, undefined, { withWidget: true, uiMode: "tui" });
+		await tuiUi.handlers.get("session_start")({ reason: "new" }, tuiUi.ctx);
+		assert.equal(tuiUi.widgets.length, 0, "hidden before child usage arrives");
+
+		const costRequests = [];
+		tuiUi.events.on("subagents:rpc:v1:request", (req) => { if (req.method === "cost") costRequests.push(req); });
+		await tuiUi.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 100, output: 20, cost: { total: 0.01 } } } }, tuiUi.ctx);
+		const req1 = costRequests.at(-1);
+		tuiUi.events.emit(`subagents:rpc:v1:reply:${req1.requestId}`, {
+			version: 1,
+			requestId: req1.requestId,
+			success: true,
+			data: {
+				version: 1,
+				childTotal: { input: 50_000, output: 10_000, cacheRead: 240_000, cacheWrite: 0, cost: 0.05, turns: 6 },
+				unresolvedAsyncChildren: 1,
+				children: [
+					{ label: "Child 1", agent: "architect", usage: { input: 20_000, output: 5_000, cacheRead: 75_000, cacheWrite: 0, cost: 0.04, turns: 3 } },
+					{ label: "Child 2", agent: "worker", usage: { input: 30_000, output: 5_000, cacheRead: 165_000, cacheWrite: 0, cost: 0.01, turns: 3 } },
+				],
+			},
+		});
+		assert.equal(tuiUi.widgets.length, 1);
+		const mounted = tuiUi.widgets[0];
+		assert.equal(mounted.key, ROLE_WIDGET_KEY);
+		assert.equal(mounted.options?.placement, "belowEditor");
+		assert.equal(typeof mounted.content, "function");
+
+		let renderRequests = 0;
+		const component = mounted.content({ requestRender: () => { renderRequests++; } }, tuiUi.ctx.ui.theme);
+		const wideLines = component.render(140);
+		assert.equal(wideLines.length, 1);
+		assert.match(wideLines[0], /architect\(1\).*33%tok 80%\$/);
+		assert.match(wideLines[0], /worker\(1\).*67%tok 20%\$/);
+		assert.match(wideLines[0], /\+1 async/);
+		const narrowLines = component.render(70);
+		assert.equal(narrowLines.length, 1);
+		assert.match(narrowLines[0], /arch/);
+
+		// Second RPC snapshot updates mounted component in place via requestRender without remounting setWidget.
+		await tuiUi.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 100, output: 20, cost: { total: 0.01 } } } }, tuiUi.ctx);
+		const req2 = costRequests.at(-1);
+		tuiUi.events.emit(`subagents:rpc:v1:reply:${req2.requestId}`, {
+			version: 1,
+			requestId: req2.requestId,
+			success: true,
+			data: {
+				version: 1,
+				childTotal: { input: 60_000, output: 20_000, cacheRead: 320_000, cacheWrite: 0, cost: 0.08, turns: 8 },
+				unresolvedAsyncChildren: 0,
+				children: [
+					{ label: "Child 1", agent: "architect", usage: { input: 20_000, output: 5_000, cacheRead: 75_000, cacheWrite: 0, cost: 0.04, turns: 3 } },
+					{ label: "Child 2", agent: "worker", usage: { input: 40_000, output: 15_000, cacheRead: 245_000, cacheWrite: 0, cost: 0.04, turns: 5 } },
+				],
+			},
+		});
+		assert.equal(tuiUi.widgets.length, 1, "in-place TUI refresh must not re-call setWidget");
+		assert.equal(renderRequests, 1);
+		assert.match(component.render(140)[0], /architect\(1\).*25%tok 50%\$/);
+		assert.match(component.render(140)[0], /worker\(1\).*75%tok 50%\$/);
+
+		// /planner-only status includes per-role breakdown while keeping single-line setStatus free of role shares.
+		await tuiUi.commands.get("planner-only").handler("status", tuiUi.ctx);
+		assert.match(tuiUi.notes.at(-1), /Subagent roles \(recorded lower bound; shares of child usage\):/);
+		assert.match(tuiUi.notes.at(-1), /architect: 1 run · ≥100k tok \(25%\) · ≥\$0\.040 \(50%\)/);
+		assert.match(tuiUi.notes.at(-1), /missing or incomplete workflow receipts/i);
+		assert.doesNotMatch(tuiUi.statuses.at(-1), /architect|worker|Subagent roles/);
+
+		// RPC failure clears the mounted widget.
+		await tuiUi.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 100 } } }, tuiUi.ctx);
+		const failReq = costRequests.at(-1);
+		tuiUi.events.emit(`subagents:rpc:v1:reply:${failReq.requestId}`, { version: 1, requestId: failReq.requestId, success: false });
+		assert.equal(tuiUi.widgets.at(-1).key, ROLE_WIDGET_KEY);
+		assert.equal(tuiUi.widgets.at(-1).content, undefined);
+		await tuiUi.handlers.get("session_shutdown")({}, tuiUi.ctx);
+
+		// RPC mode passes string[] lines (never a factory function) and clears on off / live Lite switch.
+		const rpcUi = fakePi(undefined, undefined, { withWidget: true, uiMode: "rpc" });
+		await rpcUi.handlers.get("session_start")({ reason: "new" }, rpcUi.ctx);
+		const rpcReqs = [];
+		rpcUi.events.on("subagents:rpc:v1:request", (req) => { if (req.method === "cost") rpcReqs.push(req); });
+		await rpcUi.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 10 } } }, rpcUi.ctx);
+		const rReq = rpcReqs.at(-1);
+		rpcUi.events.emit(`subagents:rpc:v1:reply:${rReq.requestId}`, {
+			version: 1,
+			requestId: rReq.requestId,
+			success: true,
+			data: {
+				version: 1,
+				childTotal: { input: 50, output: 50, cacheRead: 0, cacheWrite: 0, cost: 0.02, turns: 2 },
+				children: [
+					{ label: "Child 1", agent: "scout", usage: { input: 50, output: 50, cacheRead: 0, cacheWrite: 0, cost: 0.02, turns: 2 } },
+				],
+			},
+		});
+		const rpcEntry = rpcUi.widgets.at(-1);
+		assert.equal(rpcEntry.key, ROLE_WIDGET_KEY);
+		assert.equal(rpcEntry.options?.placement, "belowEditor");
+		assert.ok(Array.isArray(rpcEntry.content) && rpcEntry.content.length === 1);
+		assert.match(rpcEntry.content[0], /scout\(1\) 100%tok 100%\$/);
+
+		// Switching mode via legacy command or live PI_PLANNER_ONLY clears the widget; Lite never mounts it.
+		await rpcUi.commands.get("planner-only").handler("off", rpcUi.ctx);
+		assert.equal(rpcUi.widgets.at(-1).content, undefined);
+		await rpcUi.commands.get("planner-only").handler("lite", rpcUi.ctx);
+		rpcUi.branch([]);
+		await rpcUi.handlers.get("session_start")({ reason: "new" }, rpcUi.ctx);
+		const liteBefore = rpcUi.widgets.length;
+		await rpcUi.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 10 } } }, rpcUi.ctx);
+		assert.equal(rpcUi.widgets.length, liteBefore, "Lite mode never mounts Native role widget");
+		await rpcUi.handlers.get("session_shutdown")({}, rpcUi.ctx);
+	} finally {
+		delete process.env.PI_PLANNER_ONLY_MODE;
+	}
 }
 
 console.log("index.test: ok");

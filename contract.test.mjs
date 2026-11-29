@@ -370,19 +370,19 @@ const modelWithoutThinking = (model) => model?.replace(thinkingSuffix, "");
 	const sessionFile = join(costFixture, "session.jsonl");
 	mkdirSync(join(costFixture, "subagent-artifacts"), { recursive: true });
 	const runDir = (id) => join(costFixture, "async-subagent-runs", id);
-	const metadataPath = async (runId) => {
+	const metadataPath = async (runId, agent) => {
 		const result = await resolveSubagentLaunchContract({
-			agent: "worker", cwd: costFixture, task: "cost fixture", context: "fresh", artifacts: true,
+			agent, cwd: costFixture, task: "cost fixture", context: "fresh", artifacts: true,
 			artifactDir: "session", parentSessionFile: sessionFile, runId, intercomBridge: { mode: "off" },
 		});
 		assert.equal(result.ok, true, `cost fixture preflight failed: ${result.message ?? result.code}`);
 		return result.contract.roots.artifactPaths.metadataPath;
 	};
-	for (const [id, amount] of [["async-child", 0.2], ["workflow-child", 0.3]]) {
-		writeFileSync(await metadataPath(id), JSON.stringify({ runId: id, agent: "worker", usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: amount, turns: 1 } }));
+	for (const [id, agent, input, output, amount] of [["async-child", "reviewer", 10, 5, 0.35], ["workflow-child", "worker", 10, 30, 0.15]]) {
+		writeFileSync(await metadataPath(id, agent), JSON.stringify({ runId: id, agent, usage: { input, output, cacheRead: 0, cacheWrite: 0, cost: amount, turns: 1 } }));
 	}
 	mkdirSync(runDir("async-child"), { recursive: true });
-	writeFileSync(join(runDir("async-child"), "status.json"), JSON.stringify({ steps: [{ agent: "worker", status: "completed" }] }));
+	writeFileSync(join(runDir("async-child"), "status.json"), JSON.stringify({ steps: [{ agent: "reviewer", status: "completed" }] }));
 	mkdirSync(runDir("workflow-parent"), { recursive: true });
 	writeFileSync(join(runDir("workflow-parent"), "workflow-receipt.json"), JSON.stringify({
 		version: 1,
@@ -430,9 +430,10 @@ const modelWithoutThinking = (model) => model?.replace(thinkingSuffix, "");
 	const second = await cost("second");
 	assert.equal(second.data.childTotal.cost, 0.5, "repeated snapshots are cumulative, not deltas");
 	const { default: plannerOnly } = await import("./index.ts");
-	const handlers = new Map(), statuses = [];
-	const pi = { events, on: (name, handler) => handlers.set(name, handler), registerTool() {}, registerCommand() {}, getActiveTools: () => [], setActiveTools() {}, appendEntry() {}, exec: async () => ({ code: 1, stdout: "", stderr: "" }) };
-	const plannerCtx = { ...ctx, hasUI: true, ui: { setStatus: (_key, text) => statuses.push(text), notify() {}, theme: { fg: (_color, text) => text } } };
+	const { ROLE_WIDGET_KEY } = await import("./native-role-bar.ts");
+	const handlers = new Map(), commands = new Map(), statuses = [], notes = [], widgets = [];
+	const pi = { events, on: (name, handler) => handlers.set(name, handler), registerTool() {}, registerCommand: (name, def) => commands.set(name, def), getActiveTools: () => [], setActiveTools() {}, appendEntry() {}, exec: async () => ({ code: 1, stdout: "", stderr: "" }) };
+	const plannerCtx = { ...ctx, hasUI: true, ui: { setStatus: (_key, text) => statuses.push(text), setWidget: (key, content, options) => widgets.push({ key, content, options }), notify: (msg) => notes.push(msg), theme: { fg: (_color, text) => text } } };
 	const previousMode = process.env.PI_PLANNER_ONLY_MODE;
 	process.env.PI_PLANNER_ONLY_MODE = "native";
 	plannerOnly(pi);
@@ -440,6 +441,15 @@ const modelWithoutThinking = (model) => model?.replace(thinkingSuffix, "");
 	await handlers.get("message_end")({ message: { role: "assistant", usage: { input: 2 } } }, plannerCtx);
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.match(statuses.at(-1), /child.*≥\$0\.500/, "planner receives installed bridge cost snapshot");
+	const rpcWidget = widgets.at(-1);
+	assert.equal(rpcWidget?.key, ROLE_WIDGET_KEY);
+	assert.equal(rpcWidget?.options?.placement, "belowEditor");
+	assert.ok(Array.isArray(rpcWidget?.content) && rpcWidget.content.length === 1);
+	assert.match(rpcWidget.content[0], /reviewer\(1\).*27%tok 70%\$/);
+	assert.match(rpcWidget.content[0], /worker\(1\).*73%tok 30%\$/);
+	await commands.get("planner-only").handler("status", plannerCtx);
+	assert.match(notes.at(-1), /reviewer: 1 run .*27%\).*70%\)/);
+	assert.match(notes.at(-1), /worker: 1 run .*73%\).*30%\)/);
 	await handlers.get("message_end")({ message: { role: "assistant", usage: { input: 2 } } }, plannerCtx);
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.match(statuses.at(-1), /child.*≥\$0\.500/, "planner replaces cumulative snapshots");
@@ -450,6 +460,7 @@ const modelWithoutThinking = (model) => model?.replace(thinkingSuffix, "");
 	await handlers.get("message_end")({ message: { role: "assistant", usage: { input: 2 } } }, plannerCtx);
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.match(statuses.at(-1), /child.*≥\$0\.000/, "planner displays only the new branch");
+	assert.equal(widgets.at(-1)?.content, undefined, "empty branch clears role share bar widget");
 	await handlers.get("session_shutdown")({}, plannerCtx);
 	if (previousMode === undefined) delete process.env.PI_PLANNER_ONLY_MODE; else process.env.PI_PLANNER_ONLY_MODE = previousMode;
 	await harness.trigger("session_shutdown", { reason: "test" }, ctx);

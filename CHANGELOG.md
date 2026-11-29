@@ -2,6 +2,8 @@
 
 ## 0.9.0-lite.0 - unreleased
 
+- Native per-role token & cost share UI (`W3b` / `05`): Native mode now consumes the public `children[]` and `unresolvedAsyncChildren` fields already returned by `pi-subagents` `cost` v1 RPC via `native-role-bar.ts`, rendering a compact single-line `belowEditor` widget with dual color-coded `tok` and `$` stacked bars plus per-role percentage shares (updating in place in TUI, passing `string[]` in RPC, hidden when empty, and cleared on `lite`/`off`/reset/shutdown) and adding a per-role lower-bound breakdown to `/planner-only status`. The existing `setStatus` line, `NATIVE_PROMPT` (`1,167` chars), and Lite mode remain unchanged.
+
 - Docs and stage-three polish sync: `CONTEXT.md` now defines the packaged `architect` role, `README.md` and `README.zh-CN.md` include `architect` in the `subagents.agentOverrides` example with fallback notes, `index.test.mjs` locks zero `setActiveTools` rewrites from the first `before_agent_start` round after `session_start`, and `.scratch/stage3-orchestration-polish/` aligns ticket statuses, `index.test.mjs` line references, and `pi-todo` upstream status.
 
 - Docs: the English README Native mode table now includes the local-task exception and first-draft rule already present in `NATIVE_PROMPT` and README.zh-CN (`8622b9a`).

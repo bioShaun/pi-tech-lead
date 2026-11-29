@@ -17,6 +17,8 @@ import { createHostAdapter, rootUsageOf } from "./host.ts";
 import type { HostAdapter } from "./host.ts";
 import { heatColor } from "./status-color.ts";
 import type { HostColor } from "./status-color.ts";
+import { ROLE_WIDGET_KEY, formatNativeRoleStatusBlock, parseNativeCostReply, renderNativeRoleWidgetLine } from "./native-role-bar.ts";
+import type { NativeChildSnapshot } from "./native-role-bar.ts";
 export { rootUsageOf } from "./host.ts";
 import { GIT_AUDIT_OPERATIONS, gitCommit, runGitAudit } from "./git.ts";
 import type { GitAuditRequest, GitRunner } from "./git.ts";
@@ -158,7 +160,7 @@ export class PlannerSession {
 	roleStats: Record<Role, RoleStats> = emptyRoleStats();
 	rootContext: number | undefined;
 	contextWarned = false;
-	nativeChild: { tokens: number; cost: number } | undefined;
+	nativeChild: NativeChildSnapshot | undefined;
 	nativeGeneration = 0;
 
 	reset(): void {
@@ -243,6 +245,7 @@ interface PlannerRuntime {
 	host: HostAdapter;
 	session: PlannerSession;
 	handoff: RootHandoff;
+	syncRoleWidget?: (ctx: ExtensionContext, mode: PlannerMode) => void;
 }
 
 function modeOf({ session }: Pick<PlannerRuntime, "session">): PlannerMode {
@@ -465,6 +468,7 @@ function notifyStatus(runtime: PlannerRuntime, ctx: ExtensionContext): void {
 	const chain = runtime.handoff.chain(ctx);
 	const chainText = ` · chain ${chain.count === "unknown" ? "?" : chain.count}/${chain.limit}`;
 	updateStatus(session, ctx, mode);
+	runtime.syncRoleWidget?.(ctx, mode);
 	const env = process.env.PI_PLANNER_ONLY_MODE?.trim() ? ` (PI_PLANNER_ONLY_MODE=${process.env.PI_PLANNER_ONLY_MODE} selects new sessions)`
 		: process.env.PI_PLANNER_ONLY ? ` (PI_PLANNER_ONLY=${process.env.PI_PLANNER_ONLY} overrides the marker)` : "";
 	const roleLines = (ROLES as readonly Role[])
@@ -472,7 +476,7 @@ function notifyStatus(runtime: PlannerRuntime, ctx: ExtensionContext): void {
 		.map((r) => `  ${r}: ${formatRoleSummary(session.roleStats[r])}`);
 	const roleBlock = roleLines.length ? `\nRole stats (current session; completed = runtime terminal; cumulative duration includes concurrent child time, not total wall time):\n${roleLines.join("\n")}` : "";
 	const savedPreference = preference();
-	ctx.ui.notify(`planner-only ${mode === "lite" ? "on" : mode}${mode === "lite" && isStrict() ? ", strict" : ""}${env}; next fresh session: ${initialMode()}${savedPreference ? ` (preference: ${savedPreference})` : ""}; handoff: ${handoff.mode} (source: ${handoff.source})${chainText}${mode === "native" ? `\n${nativeTotals(session)}\nChild usage is a recorded lower bound; missing or incomplete workflow receipts may omit usage.` : mode === "lite" ? `\n${statusTotals(session)}${roleBlock}` : ""}`, "info");
+	ctx.ui.notify(`planner-only ${mode === "lite" ? "on" : mode}${mode === "lite" && isStrict() ? ", strict" : ""}${env}; next fresh session: ${initialMode()}${savedPreference ? ` (preference: ${savedPreference})` : ""}; handoff: ${handoff.mode} (source: ${handoff.source})${chainText}${mode === "native" ? `\n${nativeTotals(session)}${formatNativeRoleStatusBlock(session.nativeChild)}\nChild usage is a recorded lower bound; missing or incomplete workflow receipts may omit usage.` : mode === "lite" ? `\n${statusTotals(session)}${roleBlock}` : ""}`, "info");
 }
 
 async function plannerCommand(runtime: PlannerRuntime, args: string, ctx: ExtensionCommandContext): Promise<void> {
@@ -517,6 +521,74 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 	const runtime: PlannerRuntime = { pi, git, host, session, handoff };
 	let nativeContext: ExtensionContext | undefined;
 	let cancelNativeRequest: (() => void) | undefined;
+	let widgetMountedCtx: ExtensionContext | undefined;
+	let widgetHandle: { tui: { requestRender(): void }; theme: ExtensionContext["ui"]["theme"]; snapshot: NativeChildSnapshot } | undefined;
+	let rpcWidgetVisible = false;
+	const clearRoleWidget = (ctx?: ExtensionContext): void => {
+		const target = ctx ?? widgetMountedCtx ?? nativeContext;
+		if (target?.hasUI && typeof target.ui?.setWidget === "function" && (widgetHandle || rpcWidgetVisible)) {
+			target.ui.setWidget(ROLE_WIDGET_KEY, undefined, { placement: "belowEditor" });
+		}
+		widgetHandle = undefined;
+		rpcWidgetVisible = false;
+		widgetMountedCtx = undefined;
+	};
+	const syncRoleWidget = (ctx: ExtensionContext, mode: PlannerMode = modeOf(runtime)): void => {
+		if (!ctx.hasUI || typeof ctx.ui?.setWidget !== "function") return;
+		const snap = session.nativeChild;
+		if (mode !== "native" || !snap || snap.roles.length === 0) {
+			clearRoleWidget(ctx);
+			return;
+		}
+		if (ctx.mode === "tui") {
+			if (widgetHandle && widgetMountedCtx === ctx) {
+				widgetHandle.snapshot = snap;
+				widgetHandle.tui.requestRender();
+				return;
+			}
+			rpcWidgetVisible = false;
+			widgetMountedCtx = ctx;
+			ctx.ui.setWidget(ROLE_WIDGET_KEY, (tui, theme) => {
+				const handle = { tui, theme, snapshot: snap };
+				widgetHandle = handle;
+				let cachedWidth = -1;
+				let cachedSnapshot: NativeChildSnapshot | undefined;
+				let cachedLines: string[] = [];
+				return {
+					render(width: number): string[] {
+						if (cachedWidth === width && cachedSnapshot === handle.snapshot) return cachedLines;
+						cachedWidth = width;
+						cachedSnapshot = handle.snapshot;
+						const line = renderNativeRoleWidgetLine(handle.snapshot, handle.theme, width);
+						cachedLines = line ? [line] : [];
+						return cachedLines;
+					},
+					invalidate(): void {
+						cachedWidth = -1;
+						cachedSnapshot = undefined;
+					},
+					dispose(): void {
+						if (widgetHandle === handle) widgetHandle = undefined;
+					},
+				};
+			}, { placement: "belowEditor" });
+			return;
+		}
+		widgetHandle = undefined;
+		widgetMountedCtx = ctx;
+		const line = renderNativeRoleWidgetLine(snap, ctx.ui.theme, 110);
+		if (!line) {
+			clearRoleWidget(ctx);
+			return;
+		}
+		rpcWidgetVisible = true;
+		ctx.ui.setWidget(ROLE_WIDGET_KEY, [line], { placement: "belowEditor" });
+	};
+	const refreshStatusUI = (ctx: ExtensionContext, mode: PlannerMode = modeOf(runtime)): void => {
+		updateStatus(session, ctx, mode);
+		syncRoleWidget(ctx, mode);
+	};
+	runtime.syncRoleWidget = syncRoleWidget;
 	const refreshNativeCost = (ctx: ExtensionContext): void => {
 		if (modeOf(runtime) !== "native") return;
 		const sessionId = ctx.sessionManager.getSessionId();
@@ -528,22 +600,14 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 		const current = () => modeOf(runtime) === "native" && session.nativeGeneration === generation && ctx.sessionManager.getSessionId() === sessionId;
 		const timer = setTimeout(() => {
 			if (cancelNativeRequest === cancel) cancel();
-			if (current()) { session.nativeChild = undefined; updateStatus(session, ctx, modeOf(runtime)); }
+			if (current()) { session.nativeChild = undefined; refreshStatusUI(ctx, modeOf(runtime)); }
 		}, 5000);
 		timer.unref();
 		const unsubscribe = host.events.on(replyEvent, (raw: unknown) => {
 			if (cancelNativeRequest === cancel) cancel();
 			if (!current()) return;
-			const reply = raw as { version?: unknown; requestId?: unknown; success?: unknown; data?: { version?: unknown; childTotal?: Record<string, unknown> } } | undefined;
-			const u = reply?.data?.childTotal;
-			const values = [u?.input, u?.output, u?.cacheRead, u?.cacheWrite, u?.cost];
-			if (reply?.version !== 1 || reply.requestId !== requestId || reply.success !== true || reply.data?.version !== 1 || !values.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0)) {
-				session.nativeChild = undefined;
-			} else {
-				const [input, output, cacheRead, cacheWrite, cost] = values as number[];
-				session.nativeChild = { tokens: input + output + cacheRead + cacheWrite, cost };
-			}
-			updateStatus(session, ctx, modeOf(runtime));
+			session.nativeChild = parseNativeCostReply(raw, requestId);
+			refreshStatusUI(ctx, modeOf(runtime));
 		});
 		const cancel = () => { clearTimeout(timer); unsubscribe(); cancelNativeRequest = undefined; };
 		cancelNativeRequest = cancel;
@@ -644,7 +708,7 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 		nativeContext = ctx;
 		handoff.reset();
 		syncTools(runtime);
-		updateStatus(session, ctx, modeOf(runtime));
+		refreshStatusUI(ctx, modeOf(runtime));
 	});
 	pi.on("session_before_switch", async (_event, ctx) => guardSessionBoundary(runtime, ctx));
 	pi.on("session_before_fork", async (_event, ctx) => guardSessionBoundary(runtime, ctx));
@@ -655,12 +719,12 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 		nativeContext = ctx;
 		session.nativeChild = undefined;
 		session.nativeGeneration++;
-		updateStatus(session, ctx, modeOf(runtime));
+		refreshStatusUI(ctx, modeOf(runtime));
 		refreshNativeCost(ctx);
 	});
 
 	pi.on("agent_settled", async () => { handoff.settled(); if (nativeContext) refreshNativeCost(nativeContext); });
-	pi.on("session_shutdown", async () => { handoff.deactivate(); cancelNativeRequest?.(); unsubscribeNativeComplete(); nativeContext = undefined; session.nativeGeneration++; });
+	pi.on("session_shutdown", async () => { handoff.deactivate(); cancelNativeRequest?.(); unsubscribeNativeComplete(); session.nativeChild = undefined; clearRoleWidget(nativeContext); nativeContext = undefined; session.nativeGeneration++; });
 
 	pi.on("before_agent_start", async (event) => {
 		const mode = modeOf(runtime);
@@ -697,7 +761,7 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 
 	pi.on("session_compact", async (_event, ctx) => {
 		session.noteCompacted();
-		updateStatus(session, ctx, modeOf(runtime));
+		refreshStatusUI(ctx, modeOf(runtime));
 	});
 
 	pi.on("input", async (event, ctx) => {
@@ -706,5 +770,13 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 		runtime.handoff.userInput(ctx);
 	});
 
-	pi.on("message_end", async (event, ctx) => { onMessageEnd(runtime, event.message, ctx); if (event.message.role === "assistant") refreshNativeCost(ctx); });
+	pi.on("message_end", async (event, ctx) => {
+		onMessageEnd(runtime, event.message, ctx);
+		const mode = modeOf(runtime);
+		if (mode !== "native") {
+			clearRoleWidget(ctx);
+			return;
+		}
+		if (event.message.role === "assistant") refreshNativeCost(ctx);
+	});
 }

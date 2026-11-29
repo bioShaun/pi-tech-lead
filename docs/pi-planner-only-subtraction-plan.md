@@ -47,6 +47,7 @@
 | Native 再规划条件与执行摩擦交回 Root | ef87a05 / #56 | 未注明（cloud backlog 2，基于 #55） | 无 | `index.ts` `NATIVE_PROMPT`；`.scratch/native-root-dispatch/spec.md` 第 2、4 节。纯提示与任务包约定：不解析报告、不新增角色或工具、不每轮自动规划 | 暂定-待证 | 待用户 |
 | Native oracle 访谈分工、可续用方案与规划期门闩（仅 spec 约定） | #60 | 未注明（cloud backlog 2，基于 #56） | 无 | `.scratch/native-root-dispatch/spec.md` 第 2、5–7 节；纯判断表与任务包约定，未改动 `NATIVE_PROMPT`（仍 1,125 字符，上限 1,200）或运行时代码；`oracle` 保持只读不直连用户、由 Root 负责提问/落盘/勾选步骤，以及 `handoff` 对应 `relevant files/specs` + `exact next step`；待本机试用并由用户裁定；后续 6a3834f 与 ff477a2 已将该表方案契约角色统一切为 architect 并下沉至 agents/architect.md（NATIVE_PROMPT 现 1,167 字符） | 暂定-待证 | 待用户 |
 | `architect` agent | — | — | 无 | pi-subagents 内置 `agents/oracle.md` 定位为依赖 fork 上下文的一致性顾问，但本机 `settings.json` 将其设为 `fresh`，旧版 `NATIVE_PROMPT` 又让它编写方案契约，角色和上下文由此错位。现由本包 `agents/architect.md` 承接此职责；2026-11-29 隔离合成试跑（6 轮 Native）已端到端验证只读六节验证先行模板与 `contact_supervisor(need_decision)` 往返，但日常真实会话中减少 Root 轮次或防住高代价事故的自然窗口证据仍待 `.scratch/stage3-orchestration-polish/issues/04` 取证 | 暂定-待证 | 待用户 |
+| Native 分角色 token/cost 占比条与状态明细 | — | `.scratch/stage3-orchestration-polish/issues/05` | 无 | 消费 `pi-subagents` 既有 `cost` v1 RPC 返回的 `children[]` 与 `unresolvedAsyncChildren`；仅在 Native 模式挂载 `belowEditor` 单行双比例条（同时展示各角色 `%tok` 与 `%$`）并在 `/planner-only status` 输出分角色下界，`setStatus` 单行与 Lite 模式保持不变；不占用 `NATIVE_PROMPT` 字符 | 保留-仅工程 | 待用户 |
 
 ## 1. 现状规模
 

@@ -13,7 +13,7 @@ One Root session's choice of Off, Native, or Lite delegation behavior.
 The extension contributes no delegation instructions or active execution tools.
 
 **Native**:
-The role-routed instruction, with delegation and child lifecycle owned by pi-subagents, observational usage accounting, and shared context warnings and Root handoff. Plan contracts go to the packaged `architect` agent; no Lite delegation or Git tools or strict control behavior.
+The role-routed instruction, with delegation and child lifecycle owned by pi-subagents, observational usage accounting (including a Native-only `belowEditor` per-role token and cost share widget plus `/planner-only status` breakdown from pi-subagents' cost RPC), and shared context warnings and Root handoff. Plan contracts go to the packaged `architect` agent; no Lite delegation or Git tools or strict control behavior.
 
 **Lite**:
 The extension's guided delegation interface, change summaries, optional strict behavior, and acceptance by Root. The Root/child/role contract below applies here.
