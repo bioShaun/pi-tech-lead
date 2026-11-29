@@ -1,6 +1,6 @@
 # Native Root 派工判断表
 
-状态：第 1–4 节中与 `NATIVE_PROMPT` 相同的浓缩规则已写入 `NATIVE_PROMPT`；本文件保留完整判断表，供对照和试用，不是插件源码。第 3 节末尾的大范围 diff 分层验收试用约定、第 2 节可续用方案形态与第 5–7 节（architect 访谈与落盘分工、规划期门闩、任务包约定）只写在本表，不写入 `NATIVE_PROMPT`（现 1,167 字符，测试上限 1,200），也不改变运行时行为。
+状态：第 1–4 节中与 `NATIVE_PROMPT` 相同的浓缩规则已写入 `NATIVE_PROMPT`；本文件保留完整判断表，供对照和试用，不是插件源码。第 3 节末尾的大范围 diff 分层验收试用约定、第 2 节可续用方案形态与第 5–7 节（architect 访谈与落盘分工、规划期门闩、任务包约定）只写在本表，不写入 `NATIVE_PROMPT`（现 1,198 字符，测试上限 1,200），也不改变运行时行为。
 
 基线：原表 `908c624`（2026-11-20），本次修订对照 `56b6338`（2026-11-28）；早期版本对照 [OpenCode Crew `agents/root.md`](https://github.com/bioShaun/opencode-crew/blob/main/agents/root.md) 与 [architect.md](https://github.com/bioShaun/opencode-crew/blob/main/agents/architect.md)，并按仓库监护 bot 对实际口径的说明修订（提示词要求的跳过条件，加上仓库 `plans/` 用途；不能给出线上跳过比例）。第 2 节再规划条件与第 4 节摩擦/进度交回，对照 [Antigravity Orchestrator](https://antigravity.google/docs/models/) 的「同一会话里规划与执行如何交接」（不是 Swarm / Teamwork / Boost），并按本仓库口径改写：规划由 Root 按需触发，不每轮自动规划，进度汇报对象是 Root 不是 oracle。第 2 节可续用方案与第 5–6 节，对照 [OmO v5.1.84 编排指南](https://github.com/code-yeongyu/oh-my-openagent/blob/v5.1.84/docs/guide/orchestration.md) 的规划访谈、方案可续用与规划期审查门闩，按本仓库口径改写：不采用粘性 `/ulw-plan`、每条消息先规划、`.omo/boulder.json`、空闲自动续跑或 Team mode，也不新增角色或工具。
 
@@ -59,7 +59,7 @@
 - 拆分优先推进端到端用户可见的最小纵切，未接入主链路前不过度打磨叶子。
 - 子代理只交回部分结果或请求拆分时：先缩小范围再派，可续用同一子代理；缩范围时沿用原模型，仍失败再换模型。不要只要求它继续，或在同一任务内分阶段。
 - 按 diff 和检查输出验收，不把子代理自称「完成」当作验收。
-- 同一成果连续 2 轮审查未过，或修复需引入计划外持久化、新协议或超出威胁模型的加固时，停止自转并交回用户。
+- 同一成果连续 2 轮审查未过，或修复需计划外持久化、新协议或超出 Non-Goals 的加固时，停止自转并交回用户。
 
 验收 diff 时按规模分层，不改变「Root 按真实 diff 与检查输出验收，不信子代理自述」的前提：小范围改动由 Root 直接读取完整 diff 与测试输出；跨多文件或大体积改动（例如 `git diff --stat` 显示范围较大或 diff 超过 `32 KiB`）时，Root 先看 `git diff --stat` 与测试退出码，再委派挂载了 `reviewer-git.ts`（`git_review` 只读分页工具，并通过 `scripts/check-reviewer-config.mjs` 校验）的独立 reviewer 通读全部分页，返回带文件与符号定位的审查报告；Root 只定点展开可疑切片与关键接口核实，不把 reviewer 报告当作免检。
 
@@ -110,7 +110,7 @@ architect 任务包应包含：只读探索后返回方案正文，不改文件�
 
 worker 任务包仍用 Goal / Scope / Decided / Approach / Acceptance / Check。有可引用方案时，Approach 指向该方案、未勾选步骤和再规划条件，并写明第 4 节的交回与进度约定。handoff 简报在相关文件/方案（`relevant files/specs`）与下一步（`exact next step`）中指向该方案及剩余未勾选步骤，避免新会话再派一次 architect。
 
-审方案的 reviewer 任务包应写明：规划阶段、实施开始前、偏批准、一次一过；仅因经代码或契约查证属实的阻塞项可驳回并附具体依据；仅剩非阻塞改进建议或推测性风险，即判为通过（附备注）；不要重开规划或写新方案。审交付的 reviewer 任务包应写明：只审交付是否符合既有方案和 Scope（或按需做失败只读诊断）；设计建议交 Root，不视为已改方案。大范围 diff 的审交付任务包还应写明 `git_review` 分页通读要求、分页范围、测试退出码与 `git diff --stat` 摘要；reviewer 返回带文件与符号定位的报告，Root 定点核实关键接口和可疑切片。
+审方案的 reviewer 任务包应写明：规划阶段、实施开始前、偏批准、一次一过；仅因经代码或契约查证属实的阻塞项可驳回并附具体依据；仅剩非阻塞改进建议或推测性风险，即判为通过（附备注）；不要重开规划或写新方案。审交付的 reviewer 任务包应写明：只审交付是否符合既有方案和 Scope（或按需做失败只读诊断）；设计建议交 Root，不视为已改方案。大范围 diff 的审交付任务包还应写明 `git_review` 分页通读要求、分页范围、测试退出码与 `git diff --stat` 摘要；reviewer 返回带文件与符号定位的报告，Root 定点核实关键接口和可疑切片。两类任务包都须附 Non-Goals 原文（有方案给原文路径，不另写摘要替代）与判据：仅本次改动引入且违反需求、测试或明确不变量的可查证问题判不过，其余列备注由 Root 取舍；只有 P1/P2 时不得判 BLOCK。复审只审上轮阻塞项的修复；实现审查未过就修代码，不回头重审方案。
 
 本表不引入每条用户消息先规划、回合内双模型切换、新的内置 planner 角色或新工具，也不引入 `.omo/boulder.json`、空闲自动续跑、Team mode、或旧的结构化报告合同。
 

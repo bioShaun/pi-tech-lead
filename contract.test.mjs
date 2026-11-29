@@ -183,6 +183,9 @@ const modelWithoutThinking = (model) => model?.replace(thinkingSuffix, "");
 				"未处理异常或并发边界",
 				"contact_supervisor",
 				"need_decision",
+				"威胁模型边界",
+				"本次改动前已存在的行为",
+				"审查判据",
 			]) if (!definition.includes(required)) errors.push(`missing ${required}`);
 			return errors;
 		};
@@ -193,11 +196,12 @@ const modelWithoutThinking = (model) => model?.replace(thinkingSuffix, "");
 			.replace("__ARCHITECT_HEADING_4__", "5. 按依赖排序的可勾选实施步骤");
 		assert.ok(architectContractErrors(swappedArchitectHeadings).some((error) => error.includes("out of order")), "architect contract guard must catch validation/steps order inversion");
 		assert.ok(architectContractErrors(architectDefinition.replace("隐藏意图", "")).length > 0, "architect contract guard must catch a missing omission self-check");
+		assert.ok(architectContractErrors(architectDefinition.replace("威胁模型边界", "")).length > 0, "architect contract guard must catch a missing threat-model boundary in Non-Goals");
 		const dispatchSpec = readFileSync(resolve(".scratch", "native-root-dispatch", "spec.md"), "utf8");
 		const dispatchSpecErrors = (spec) => {
 			const errors = [];
 			for (const required of [
-				"现 1,167 字符",
+				"现 1,198 字符",
 				"architect 写方案契约",
 				"architect 访谈纪律",
 				"contact_supervisor",
