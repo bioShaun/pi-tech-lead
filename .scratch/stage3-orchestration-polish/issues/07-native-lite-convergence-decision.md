@@ -19,3 +19,5 @@ Source: `../spec.md` W5。
 - 后续任何配对实验或默认模式切换均单独立票并获用户批准。
 
 ## Comments
+
+- 2026-11-29（受控隔离合成试跑备忘）：6 轮隔离 Native 试跑显示，职责边界遵守度高度取决于模型档位而非工具锁缺失。GPT 系中等及以上 Root（`tcuni/gpt-6-luna` 的 `r3`/`r5`、`tcuni/gpt-6.1-terra` 的 `r6`）越界直接改文件次数均为 0，完整遵守 `8622b9a`「新写脚本不算局部」与 `architect` 首份方案契约；而轻量 `opencode-go/deepseek-v4.1-flash` 作 Root 时在 `r2`（自写新脚本跳过 `worker`）和 `r4`（自写 `PLAN.md` 跳过 `architect`）均发生越界自写。结论：在日常主力 Root 保持 `tcuni/gpt-6.2-sol` 的前提下，无需新增 Native `tool_call` 禁写开关或改动插件；仅当未来主力切换至轻量 Flash 档模型，或 `04` 自然会话窗口观测到真实越界返工事故时再按本票决策树另立对照实验。
