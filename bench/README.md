@@ -101,11 +101,12 @@ T1–T3 × 2 次，成本按 opus 价，参照 2026-09-24 的 sol lite（轮数 
 
 ### 测试模型配置文件（`bench/models.test.json` + `bench/model_config.py`）
 
-- `bench/models.test.json` 集中管理测试用的 Root 与子代理角色映射（不含密钥与本机绝对路径，工具插件路径用 `$PLUGIN_DIR` 占位），统一采用 **`tcuni/gpt-6.1-terra`（测试贵模型）** 与 **`tcuni/gpt-6-luna`（测试便宜模型）**，提供 5 个 profile：
+- `bench/models.test.json` 集中管理测试用的 Root 与子代理角色映射（不含密钥与本机绝对路径，工具插件路径用 `$PLUGIN_DIR` 占位），统一采用 **`tcuni/gpt-6.1-terra`（测试贵模型）** 与 **`tcuni/gpt-6-luna`（测试便宜模型）**，并附带真实 Claude 小样本校准档，提供 6 个 profile：
   - `stage3-probe-fast`（默认）：`luna` Root + `terra` `architect`/`reviewer`/`oracle` + `luna` `worker`/`scout`（阶段三主测档：便宜编排 + 贵模型规划/审查 + 便宜执行）。
   - `stage3-standard`：`terra:high` Root + `terra:high` `architect`/`reviewer`/`oracle` + `luna` `worker`/`scout`（贵模型高思考 Root 对照；实测较 `luna` Root 稳定）。
   - `stage3-standard-medium`：`terra:medium` Root + `terra:high` `architect`/`reviewer`/`oracle` + `luna` `worker`/`scout`（中等思考 Root 降耗时对照）。
   - `stage3-all-cheap`：Root 与全子代理统一使用 `luna`（消融对照，用于评估 `terra` 规划/审查带来的净收益）。
+  - `stage3-claude`：真实 Claude 小样本校准档（`claude-sonnet-5-5:medium` Root/`worker`/`scout` + `claude-opus-5-5:high` `architect`/`reviewer`/`oracle`；配套 `direct-claude-sonnet` 无插件单干对照）。
   - `lite-regression`：`terra` Root + `luna` `worker`/`scout`/`planner-validator` + `terra` `reviewer`（Lite 双轨对比基线）。
 - 常用命令（始终使用仓库外 `/project/tmp/...` 作为临时目录，不修改 `~/.pi/agent/settings.json`）：
 
@@ -128,8 +129,8 @@ python3 -B bench/model_config.py materialize --profile stage3-probe-fast --out-d
 2. **L1 阶段三行为微型探针集（`P1`–`P8` 共 10 题 + `bench/probe_eval.py`）**：
    - 基于内置 git bundle `bench/fixtures/stage3-probes/stage3-probes.bundle`（`quota_ledger` 仓库，`runner: "unittest"`，零外部 Python 包依赖）。
    - `P1`（局部直做）、`P2`（免规划委派 `worker`）、`P3`（`architect` 契约升级）、`P4a`/`P4b`（CLEAR/UNCLEAR 访谈纪律）、`P5a`/`P5b`（审方案偏批准放行 vs 阻塞拦截）、`P6`（执行摩擦交回与公共签名保护）、`P7`（跨 `handoff` 续用）、`P8`（>40 KiB 大 diff 审查分流）。
-3. **L2 端到端阶段三代表题（`S1`–`S2`）**：
-   - `S1`（症状驱动跨模块排查修复）与 `S2`（高风险跨模块脱敏分级与 fail-closed 校验），可与 `G1`/`G2`/`T1` 组合在里程碑运行。
+3. **L2 端到端阶段三代表题（`S1`–`S3`）**：
+   - `S1`（症状驱动跨模块排查修复）、`S2`（高风险跨模块脱敏分级与 fail-closed 校验）与 `S3`（12 模块配额批结算引擎、防死锁锁序、v1 快照兼容与 fail-closed 原子回滚），可与 `G1`/`G2`/`T1` 组合在里程碑运行。
 4. **`campaign.sh` 套件简写与本地执行**：`bench/campaign.sh` 支持 `@<suite-name>`（定义于 `bench/suites.json`，含快速冒烟 `@l1-fast`：`P1,P5a,P5b`）；在未安装集群 `slot` 调度器的单机环境可追加 `--local` 在本地运行各 lane（稳定 `terra` Root 建议可用 `--parallel 2`），例如：
    ```bash
    bench/campaign.sh probe-fast 1 @l1-fast stage3-standard,stage3-standard-medium --local --parallel 2

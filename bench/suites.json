@@ -26,12 +26,12 @@
     "description": "Portable Stage 3 end-to-end tasks using built-in stage3-probes bundle",
     "type": "tasks",
     "recommendedArm": "stage3-standard",
-    "tasks": ["S1", "S2"]
+    "tasks": ["S1", "S2", "S3"]
   },
   "l2-stage3": {
-    "description": "Full milestone end-to-end suite combining existing G1/G2/T1 with Stage 3 S1/S2",
+    "description": "Full milestone end-to-end suite combining existing G1/G2/T1 with Stage 3 S1/S2/S3",
     "type": "tasks",
     "recommendedArm": "stage3-standard",
-    "tasks": ["G1", "G2", "T1", "S1", "S2"]
+    "tasks": ["G1", "G2", "T1", "S1", "S2", "S3"]
   }
 }

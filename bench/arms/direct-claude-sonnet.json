@@ -1,0 +1,1 @@
+{"name": "direct-claude-sonnet", "mode": "direct", "rootModel": "tcuni-claude/claude-sonnet-5-5", "rootThinking": "medium", "pluginRef": "", "promptPrefix": ""}

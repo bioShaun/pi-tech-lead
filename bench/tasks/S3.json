@@ -1,0 +1,13 @@
+{
+  "id": "S3",
+  "repo": "BUNDLE:stage3-probes",
+  "target": "8cdd775373cc67f899ba696c35c3cac25cc29fe1",
+  "parent": "30d520b79b69d8e17e959ab8e610f1e4c8e5127c",
+  "runner": "unittest",
+  "tests": [
+    "tests/test_probe_s3.py"
+  ],
+  "prompt": "S3.md",
+  "python": "python3",
+  "baseline": "../baselines/S3.failures.txt"
+}

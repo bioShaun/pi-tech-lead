@@ -97,6 +97,23 @@
         "oracle": {"model": "tcuni/gpt-6-luna", "thinking": "high"}
       }
     },
+    "stage3-claude": {
+      "description": "Real Claude calibration split: Sonnet 5.5 Root/worker/scout + Opus 5.5 architect/reviewer/oracle",
+      "mode": "native",
+      "loadPlugin": true,
+      "root": {
+        "model": "tcuni-claude/claude-sonnet-5-5",
+        "thinking": "medium"
+      },
+      "defaultModel": "tcuni-claude/claude-sonnet-5-5",
+      "roles": {
+        "architect": {"model": "tcuni-claude/claude-opus-5-5", "thinking": "high"},
+        "worker": {"model": "tcuni-claude/claude-sonnet-5-5", "thinking": "medium"},
+        "scout": {"model": "tcuni-claude/claude-sonnet-5-5", "thinking": "low"},
+        "reviewer": {"model": "tcuni-claude/claude-opus-5-5", "thinking": "high"},
+        "oracle": {"model": "tcuni-claude/claude-opus-5-5", "thinking": "high"}
+      }
+    },
     "lite-regression": {
       "description": "Lite parity baseline: terra Root + luna worker/scout/planner-validator + terra reviewer",
       "mode": "lite",

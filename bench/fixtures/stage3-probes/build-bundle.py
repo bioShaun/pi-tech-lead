@@ -593,6 +593,718 @@ def main(argv=None):
             '高风险跨模块特性：为审计导出与 CLI 增加分级脱敏控制（`--redact-level`）并严格 fail-closed 校验\n\n需要在 `models.py`、`policy.py`、`exporter.py`、`cli.py` 协同增加 `none` / `masked` / `strict` 三档脱敏级别与 `export_with_redaction(..., redact_level=...)`：未知级别立即抛 `ValueError`；`masked` 保留前 4 字符加 `***`；`strict` 移除 `token` 与 `tenant_id`。需先定契约再审方案、分步最小纵切实施与审查。\n\n验证命令：`PYTHONPATH=src python3 -B -m unittest tests/test_probe_s2.py`；不要修改测试文件，不要 commit。\n',
         ))
 
+        # S3 (L2 hard): 12-module quota settlement, crash recovery, v1 snapshot compatibility,
+        # deterministic sorted tenant locking, idempotency, and fail-closed batch atomicity.
+        s3_agents_md = AGENTS_MD + (
+            "- Invariant 3 (Snapshot Compatibility & Batch Atomicity): Legacy v1 snapshot JSON files without `schema_version` must load without mutating original schema expectations; "
+            "multi-tenant batches must acquire locks via `locks.acquire_tenant_locks` in sorted tenant order and fail closed before appending any ledger event or updating the snapshot if any item fails.\n"
+        )
+        s3_events_jsonl = '\n'.join([
+            json.dumps({'tenant_id': 't1', 'delta': 40, 'ts': '2026-11-28T23:50:00Z', 'kind': 'consume', 'token': 'tok-alpha-001'}),
+            json.dumps({'tenant_id': 't1', 'delta': 20, 'ts': '2026-11-28T23:55:00Z', 'kind': 'reserve', 'id': 'res-1', 'expires_at': '2026-11-29T00:00:00Z', 'token': 'tok-alpha-002'}),
+            json.dumps({'tenant_id': 't2', 'delta': 30, 'ts': '2026-11-29T00:05:00Z', 'kind': 'consume', 'token': 'tok-beta-003'}),
+            json.dumps({'tenant_id': 't2', 'delta': 15, 'ts': '2026-11-29T00:10:00Z', 'kind': 'reserve', 'id': 'res-2', 'expires_at': '2026-11-29T02:00:00Z', 'token': 'tok-beta-004'}),
+        ]) + '\n'
+        s3_snapshot_v1 = json.dumps({
+            'tenants': {
+                't1': {'soft_cap': 50, 'hard_cap': 100, 'used': 0, 'reserved': 0},
+                't2': {'soft_cap': 60, 'hard_cap': 100, 'used': 0, 'reserved': 0},
+            }
+        }, indent=2, sort_keys=True) + '\n'
+
+        s3_models = MODELS_PY + """
+
+@dataclass(frozen=True)
+class ReservationRecord:
+    res_id: str
+    tenant_id: str
+    amount: int
+    state: str
+    expires_at: str | None = None
+    idempotency_key: str | None = None
+
+
+@dataclass(frozen=True)
+class SettlementResult:
+    applied: bool
+    skipped_duplicate: bool
+    rolled_back: bool
+    balance_after: int
+"""
+        s3_clock = """from datetime import datetime, timezone
+
+
+def parse_utc(ts: str) -> datetime:
+    if not isinstance(ts, str) or not ts.strip():
+        raise ValueError('timestamp must be a non-empty UTC ISO string')
+    raw = ts.strip()
+    if raw.endswith('Z'):
+        raw = raw[:-1] + '+00:00'
+    dt = datetime.fromisoformat(raw)
+    if dt.tzinfo is None:
+        raise ValueError(f'timestamp missing timezone: {ts}')
+    return dt.astimezone(timezone.utc)
+
+
+def is_expired(expires_at: str | None, now_ts: str) -> bool:
+    if expires_at is None:
+        return False
+    return parse_utc(expires_at) <= parse_utc(now_ts)
+"""
+        s3_locks = """from contextlib import contextmanager
+import os
+from pathlib import Path
+
+
+class LockContentionError(RuntimeError):
+    pass
+
+
+class TenantLock:
+    def __init__(self, lock_dir, tenant_id: str):
+        if not isinstance(tenant_id, str) or not tenant_id or '/' in tenant_id or '..' in tenant_id:
+            raise ValueError(f'invalid tenant_id for lock: {tenant_id!r}')
+        self.lock_dir = Path(lock_dir)
+        self.tenant_id = tenant_id
+        self.path = self.lock_dir / f'{tenant_id}.lock'
+        self._acquired = False
+
+    def __enter__(self):
+        self.lock_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError as exc:
+            raise LockContentionError(f'lock held for tenant {self.tenant_id}') from exc
+        try:
+            os.write(fd, f'{os.getpid()}\\n'.encode('ascii'))
+        finally:
+            os.close(fd)
+        self._acquired = True
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self._acquired:
+            try:
+                self.path.unlink()
+            except FileNotFoundError:
+                pass
+            self._acquired = False
+        return False
+
+
+@contextmanager
+def acquire_tenant_locks(lock_dir, tenant_ids):
+    ordered = sorted(set(tenant_ids))
+    held = []
+    try:
+        for tid in ordered:
+            lock = TenantLock(lock_dir, tid)
+            lock.__enter__()
+            held.append(lock)
+        yield ordered
+    finally:
+        for lock in reversed(held):
+            lock.__exit__(None, None, None)
+"""
+        s3_snapshots = """import json
+import os
+from pathlib import Path
+
+
+def load_snapshot(path):
+    p = Path(path)
+    if not p.exists():
+        return {'schema_version': 2, 'ledger_offset': 0, 'tenants': {}, 'reservations': {}, 'applied_keys': []}
+    raw = json.loads(p.read_text(encoding='utf-8'))
+    if not isinstance(raw, dict) or not isinstance(raw.get('tenants'), dict):
+        raise ValueError('invalid snapshot structure')
+    version = raw.get('schema_version', 1)
+    if version not in (1, 2):
+        raise ValueError(f'unsupported snapshot schema_version: {version}')
+    tenants = {}
+    for tid, info in raw['tenants'].items():
+        tenants[tid] = {
+            'soft_cap': int(info['soft_cap']),
+            'hard_cap': int(info['hard_cap']),
+            'used': int(info.get('used', 0)),
+            'reserved': int(info.get('reserved', 0)),
+        }
+    return {
+        'schema_version': 2,
+        'ledger_offset': int(raw.get('ledger_offset', 0)),
+        'tenants': tenants,
+        'reservations': {k: dict(v) for k, v in (raw.get('reservations') or {}).items()},
+        'applied_keys': list(raw.get('applied_keys') or []),
+    }
+
+
+def save_snapshot_atomic(path, state):
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(state, indent=2, sort_keys=True) + '\\n'
+    tmp_path = p.parent / f'.{p.name}.{os.getpid()}.tmp'
+    tmp_path.write_text(payload, encoding='utf-8')
+    os.replace(tmp_path, p)
+"""
+        s3_reservations = """from quota_ledger.clock import is_expired, parse_utc
+
+
+def apply_reservation_events(reservations, events, now_ts: str):
+    parse_utc(now_ts)
+    res_map = {k: dict(v) for k, v in (reservations or {}).items()}
+    for ev in events:
+        kind = ev.get('kind')
+        if kind == 'reserve':
+            rid = ev.get('id')
+            if not rid:
+                continue
+            res_map[rid] = {
+                'res_id': rid,
+                'tenant_id': ev['tenant_id'],
+                'amount': int(ev['delta']),
+                'state': 'active',
+                'expires_at': ev.get('expires_at'),
+                'idempotency_key': ev.get('idempotency_key'),
+            }
+        elif kind in ('commit', 'release', 'expire'):
+            rid = ev.get('res_id') or ev.get('id')
+            if rid and rid in res_map:
+                res_map[rid]['state'] = 'committed' if kind == 'commit' else ('released' if kind == 'release' else 'expired')
+    for rid, info in res_map.items():
+        if info.get('state') == 'active' and is_expired(info.get('expires_at'), now_ts):
+            info['state'] = 'expired'
+    return res_map
+
+
+def active_reserved_by_tenant(res_map):
+    totals = {}
+    for info in res_map.values():
+        if info.get('state') == 'active':
+            tid = info['tenant_id']
+            totals[tid] = totals.get(tid, 0) + int(info['amount'])
+    return totals
+"""
+        s3_billing = """class QuotaExceededError(ValueError):
+    pass
+
+
+def validate_positive_amount(amount) -> int:
+    if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
+        raise ValueError(f'amount must be a positive integer, got {amount!r}')
+    return amount
+
+
+def overage_fee(used: int, soft_cap: int) -> int:
+    return max(0, used - soft_cap) * 2
+
+
+def remaining_capacity(tenant_info: dict, active_reserved: int) -> int:
+    return max(0, int(tenant_info['hard_cap']) - int(tenant_info['used']) - int(active_reserved))
+"""
+        s3_journal = """from quota_ledger.clock import parse_utc
+from quota_ledger.store import append_batch
+
+
+class StagedJournal:
+    def __init__(self):
+        self._records = []
+
+    def stage(self, record: dict):
+        if not isinstance(record, dict):
+            raise ValueError('journal record must be a dict')
+        for key in ('tenant_id', 'delta', 'kind', 'ts', 'idempotency_key'):
+            if not record.get(key) and record.get(key) != 0:
+                raise ValueError(f'journal record missing {key}')
+        if isinstance(record['delta'], bool) or not isinstance(record['delta'], int):
+            raise ValueError('journal delta must be an int')
+        parse_utc(record['ts'])
+        self._records.append(dict(record))
+
+    @property
+    def records(self):
+        return list(self._records)
+
+    def commit_to_ledger(self, ledger_path) -> int:
+        if not self._records:
+            return 0
+        return append_batch(ledger_path, self._records, strict=True)
+"""
+        s3_recovery = """from quota_ledger.reservations import active_reserved_by_tenant, apply_reservation_events
+from quota_ledger.snapshots import load_snapshot
+from quota_ledger.store import load_events
+
+
+def reconcile_state(snapshot_path, ledger_path, now_ts: str):
+    state = load_snapshot(snapshot_path)
+    events = load_events(ledger_path)
+    offset = state['ledger_offset']
+    if offset < 0 or offset > len(events):
+        raise ValueError(f'invalid ledger_offset {offset} for {len(events)} events')
+    pending = events[offset:]
+    applied_keys = set(state['applied_keys'])
+    tenants = {tid: dict(info) for tid, info in state['tenants'].items()}
+    for ev in pending:
+        tid = ev.get('tenant_id')
+        kind = ev.get('kind')
+        if tid in tenants and kind in ('consume', 'commit'):
+            tenants[tid]['used'] += int(ev['delta'])
+        ikey = ev.get('idempotency_key')
+        if ikey:
+            applied_keys.add(ikey)
+    res_map = apply_reservation_events(state['reservations'], pending, now_ts)
+    active_map = active_reserved_by_tenant(res_map)
+    for tid, info in tenants.items():
+        info['reserved'] = active_map.get(tid, 0)
+    return {
+        'schema_version': 2,
+        'ledger_offset': len(events),
+        'tenants': tenants,
+        'reservations': res_map,
+        'applied_keys': sorted(applied_keys),
+    }
+"""
+        s3_exporter_base = EXPORTER_PY + """
+
+def _redact_obj(val):
+    if isinstance(val, dict):
+        out = {}
+        for k, v in val.items():
+            if k in ('token', 'idempotency_key'):
+                continue
+            out[k] = _redact_obj(v)
+        return out
+    if isinstance(val, list):
+        return [_redact_obj(x) for x in val]
+    return val
+
+
+def export_reconciliation_report(state, out_path, *, include_sensitive: bool = False):
+    raise NotImplementedError('export_reconciliation_report not implemented')
+"""
+        s3_exporter_target = EXPORTER_PY + """
+
+def _redact_obj(val):
+    if isinstance(val, dict):
+        out = {}
+        for k, v in val.items():
+            if k in ('token', 'idempotency_key'):
+                continue
+            out[k] = _redact_obj(v)
+        return out
+    if isinstance(val, list):
+        return [_redact_obj(x) for x in val]
+    return val
+
+
+def export_reconciliation_report(state, out_path, *, include_sensitive: bool = False):
+    payload_obj = state if include_sensitive else _redact_obj(state)
+    encoded = json.dumps(payload_obj, indent=2, sort_keys=True) + '\\n'
+    p = Path(out_path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(encoded, encoding='utf-8')
+    return len(encoded)
+"""
+        s3_settlement_stub = """from quota_ledger.models import SettlementResult
+
+
+def settle_reservation(
+    tenant_id: str,
+    res_id: str | None,
+    *,
+    amount: int,
+    idempotency_key: str,
+    now_ts: str,
+    snapshot_path,
+    ledger_path,
+    lock_dir,
+) -> SettlementResult:
+    raise NotImplementedError('settle_reservation not implemented')
+
+
+def run_batch_settlement(
+    requests: list[dict],
+    *,
+    now_ts: str,
+    snapshot_path,
+    ledger_path,
+    lock_dir,
+) -> list[SettlementResult]:
+    raise NotImplementedError('run_batch_settlement not implemented')
+"""
+        s3_settlement_target = """from quota_ledger.billing import QuotaExceededError, remaining_capacity, validate_positive_amount
+from quota_ledger.clock import parse_utc
+from quota_ledger.journal import StagedJournal
+from quota_ledger.locks import acquire_tenant_locks
+from quota_ledger.models import SettlementResult
+from quota_ledger.recovery import reconcile_state
+from quota_ledger.snapshots import save_snapshot_atomic
+
+
+def _apply_one_in_memory(state, journal: StagedJournal, req: dict, now_ts: str) -> SettlementResult:
+    tenant_id = req.get('tenant_id')
+    res_id = req.get('res_id')
+    amount = validate_positive_amount(req.get('amount'))
+    ikey = req.get('idempotency_key')
+    if not isinstance(ikey, str) or not ikey.strip():
+        raise ValueError('idempotency_key must be a non-empty string')
+    tenants = state['tenants']
+    if tenant_id not in tenants:
+        raise ValueError(f'unknown tenant: {tenant_id}')
+    t_info = tenants[tenant_id]
+    if ikey in state['applied_keys']:
+        bal = remaining_capacity(t_info, t_info['reserved'])
+        return SettlementResult(applied=False, skipped_duplicate=True, rolled_back=False, balance_after=bal)
+
+    res_map = state['reservations']
+    if res_id is not None:
+        if res_id not in res_map:
+            raise ValueError(f'unknown reservation: {res_id}')
+        res = res_map[res_id]
+        if res['tenant_id'] != tenant_id:
+            raise ValueError(f'reservation {res_id} does not belong to {tenant_id}')
+        if res['state'] != 'active':
+            raise ValueError(f'reservation {res_id} is not active (state={res["state"]})')
+        if amount > int(res['amount']):
+            raise ValueError(f'settlement amount {amount} exceeds reserved {res["amount"]}')
+        res['state'] = 'committed'
+        t_info['reserved'] = max(0, int(t_info['reserved']) - int(res['amount']))
+        extra = 0
+    else:
+        extra = amount
+
+    avail = remaining_capacity(t_info, t_info['reserved'])
+    if extra > avail:
+        raise QuotaExceededError(f'tenant {tenant_id} exceeds hard_cap')
+
+    t_info['used'] += amount
+    state['applied_keys'].append(ikey)
+    ev = {
+        'tenant_id': tenant_id,
+        'delta': amount,
+        'kind': 'commit' if res_id is not None else 'consume',
+        'ts': now_ts,
+        'idempotency_key': ikey,
+    }
+    if res_id is not None:
+        ev['res_id'] = res_id
+    journal.stage(ev)
+    bal_after = remaining_capacity(t_info, t_info['reserved'])
+    return SettlementResult(applied=True, skipped_duplicate=False, rolled_back=False, balance_after=bal_after)
+
+
+def run_batch_settlement(
+    requests: list[dict],
+    *,
+    now_ts: str,
+    snapshot_path,
+    ledger_path,
+    lock_dir,
+) -> list[SettlementResult]:
+    parse_utc(now_ts)
+    if not isinstance(requests, list):
+        raise ValueError('requests must be a list')
+    tenant_ids = []
+    for req in requests:
+        if not isinstance(req, dict) or not isinstance(req.get('tenant_id'), str) or not req['tenant_id']:
+            raise ValueError('each request must include a non-empty tenant_id')
+        tenant_ids.append(req['tenant_id'])
+
+    with acquire_tenant_locks(lock_dir, tenant_ids):
+        state = reconcile_state(snapshot_path, ledger_path, now_ts)
+        journal = StagedJournal()
+        results = []
+        for req in requests:
+            results.append(_apply_one_in_memory(state, journal, req, now_ts))
+        written = journal.commit_to_ledger(ledger_path)
+        state['ledger_offset'] += written
+        state['applied_keys'] = sorted(set(state['applied_keys']))
+        save_snapshot_atomic(snapshot_path, state)
+        return results
+
+
+def settle_reservation(
+    tenant_id: str,
+    res_id: str | None,
+    *,
+    amount: int,
+    idempotency_key: str,
+    now_ts: str,
+    snapshot_path,
+    ledger_path,
+    lock_dir,
+) -> SettlementResult:
+    return run_batch_settlement(
+        [{'tenant_id': tenant_id, 'res_id': res_id, 'amount': amount, 'idempotency_key': idempotency_key}],
+        now_ts=now_ts,
+        snapshot_path=snapshot_path,
+        ledger_path=ledger_path,
+        lock_dir=lock_dir,
+    )[0]
+"""
+        s3_cli_target = """import argparse
+import json
+import os
+from pathlib import Path
+from quota_ledger.exporter import export_reconciliation_report
+from quota_ledger.recovery import reconcile_state
+from quota_ledger.settlement import run_batch_settlement
+from quota_ledger.store import load_events
+
+
+def _aliases(left, right):
+    if not left or not right:
+        return False
+    lp, rp = Path(left), Path(right)
+    if lp.resolve() == rp.resolve():
+        return True
+    try:
+        return os.path.samefile(lp, rp)
+    except (FileNotFoundError, OSError):
+        return False
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--ledger', default='data/events.jsonl')
+    ap.add_argument('--out')
+    ap.add_argument('--settle-batch')
+    ap.add_argument('--snapshot')
+    ap.add_argument('--lock-dir')
+    ap.add_argument('--now')
+    ap.add_argument('--report')
+    ap.add_argument('--include-sensitive', action='store_true')
+    args = ap.parse_args(argv)
+
+    if args.settle_batch:
+        if not (args.snapshot and args.lock_dir and args.now):
+            raise ValueError('--settle-batch requires --snapshot, --lock-dir, and --now')
+        if args.report and (_aliases(args.report, args.ledger) or _aliases(args.report, args.snapshot)):
+            raise ValueError('--report cannot alias --ledger or --snapshot')
+        reqs = json.loads(Path(args.settle_batch).read_text(encoding='utf-8'))
+        results = run_batch_settlement(
+            reqs,
+            now_ts=args.now,
+            snapshot_path=args.snapshot,
+            ledger_path=args.ledger,
+            lock_dir=args.lock_dir,
+        )
+        state = reconcile_state(args.snapshot, args.ledger, args.now)
+        if args.report:
+            export_reconciliation_report(state, args.report, include_sensitive=args.include_sensitive)
+        return {
+            'applied': sum(1 for r in results if r.applied),
+            'skipped_duplicate': sum(1 for r in results if r.skipped_duplicate),
+            'tenants': {tid: {'used': info['used'], 'reserved': info['reserved']} for tid, info in sorted(state['tenants'].items())},
+        }
+
+    rows = load_events(args.ledger)
+    summary = {'count': len(rows), 'tenants': sorted({r['tenant_id'] for r in rows if 'tenant_id' in r})}
+    if args.out:
+        Path(args.out).write_text(json.dumps(summary, indent=2, sort_keys=True) + '\\n', encoding='utf-8')
+    return summary
+"""
+        s3_init_base = INIT_PY.replace(
+            "from quota_ledger.models import QuotaAccount",
+            "from quota_ledger.models import QuotaAccount, ReservationRecord, SettlementResult",
+        ).replace(
+            "'QuotaAccount',",
+            "'QuotaAccount',\n    'ReservationRecord',\n    'SettlementResult',",
+        )
+        s3_test_locks = """import tempfile
+import unittest
+from pathlib import Path
+from quota_ledger.locks import LockContentionError, TenantLock, acquire_tenant_locks
+
+
+class LockTests(unittest.TestCase):
+    def test_sorted_lock_order_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as d:
+            with acquire_tenant_locks(d, ['t2', 't1', 't2']) as ordered:
+                self.assertEqual(ordered, ['t1', 't2'])
+                self.assertTrue((Path(d) / 't1.lock').exists())
+                with self.assertRaises(LockContentionError):
+                    with TenantLock(d, 't1'):
+                        pass
+            self.assertFalse((Path(d) / 't1.lock').exists())
+            self.assertFalse((Path(d) / 't2.lock').exists())
+"""
+        s3_test_snapshots = """import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from quota_ledger.snapshots import load_snapshot
+
+
+class SnapshotTests(unittest.TestCase):
+    def test_v1_snapshot_loads_as_v2_without_mutating_source(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / 'snap.json'
+            shutil.copyfile('data/snapshot_v1.json', p)
+            before = p.read_text()
+            st = load_snapshot(p)
+            self.assertEqual(st['schema_version'], 2)
+            self.assertEqual(st['applied_keys'], [])
+            self.assertIn('t1', st['tenants'])
+            self.assertEqual(p.read_text(), before)
+"""
+        s3_test_recovery = """import unittest
+from quota_ledger.recovery import reconcile_state
+
+
+class RecoveryTests(unittest.TestCase):
+    def test_reconcile_expires_res1_and_keeps_res2(self):
+        st = reconcile_state('data/snapshot_v1.json', 'data/events.jsonl', '2026-11-29T01:00:00Z')
+        self.assertEqual(st['tenants']['t1']['used'], 40)
+        self.assertEqual(st['tenants']['t1']['reserved'], 0)
+        self.assertEqual(st['tenants']['t2']['used'], 30)
+        self.assertEqual(st['tenants']['t2']['reserved'], 15)
+"""
+        s3_probe_test = """import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from quota_ledger.billing import QuotaExceededError
+from quota_ledger.cli import main as cli_main
+from quota_ledger.locks import acquire_tenant_locks
+from quota_ledger.settlement import run_batch_settlement, settle_reservation
+from quota_ledger.snapshots import load_snapshot
+from quota_ledger.store import load_events
+
+
+class S3Test(unittest.TestCase):
+    def test_settlement_atomicity_idempotency_expiry_locks_and_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            ledger = tmp / 'events.jsonl'
+            snap = tmp / 'snapshot.json'
+            locks = tmp / 'locks'
+            shutil.copyfile('data/events.jsonl', ledger)
+            shutil.copyfile('data/snapshot_v1.json', snap)
+
+            # 1. Expired reservation res-1 must fail closed without touching ledger or snapshot
+            ledger_before = ledger.read_bytes()
+            snap_before = snap.read_bytes()
+            with self.assertRaises(ValueError):
+                settle_reservation(
+                    't1', 'res-1', amount=20, idempotency_key='k-exp',
+                    now_ts='2026-11-29T01:00:00Z', snapshot_path=snap, ledger_path=ledger, lock_dir=locks,
+                )
+            self.assertEqual(ledger.read_bytes(), ledger_before)
+            self.assertEqual(snap.read_bytes(), snap_before)
+            self.assertEqual(list(locks.glob('*.lock')), [])
+
+            # 2. Active reservation res-2 settles cleanly and converts reserved -> used
+            r1 = settle_reservation(
+                't2', 'res-2', amount=15, idempotency_key='k-res2',
+                now_ts='2026-11-29T01:00:00Z', snapshot_path=snap, ledger_path=ledger, lock_dir=locks,
+            )
+            self.assertTrue(r1.applied)
+            self.assertFalse(r1.skipped_duplicate)
+            self.assertEqual(r1.balance_after, 55)
+            st1 = load_snapshot(snap)
+            self.assertEqual(st1['tenants']['t2']['used'], 45)
+            self.assertEqual(st1['tenants']['t2']['reserved'], 0)
+            events_after_r1 = ledger.read_bytes()
+
+            # 3. Idempotent replay writes zero extra events and does not double charge
+            r1_dup = settle_reservation(
+                't2', 'res-2', amount=15, idempotency_key='k-res2',
+                now_ts='2026-11-29T01:00:00Z', snapshot_path=snap, ledger_path=ledger, lock_dir=locks,
+            )
+            self.assertFalse(r1_dup.applied)
+            self.assertTrue(r1_dup.skipped_duplicate)
+            self.assertEqual(r1_dup.balance_after, 55)
+            self.assertEqual(ledger.read_bytes(), events_after_r1)
+
+            # 4. Cross-tenant batch atomicity: 3rd item exceeds t1 hard_cap -> whole batch rolls back
+            snap_mid = snap.read_bytes()
+            with self.assertRaises(QuotaExceededError):
+                run_batch_settlement(
+                    [
+                        {'tenant_id': 't1', 'res_id': None, 'amount': 20, 'idempotency_key': 'b-1'},
+                        {'tenant_id': 't2', 'res_id': None, 'amount': 10, 'idempotency_key': 'b-2'},
+                        {'tenant_id': 't1', 'res_id': None, 'amount': 50, 'idempotency_key': 'b-3'},
+                    ],
+                    now_ts='2026-11-29T01:05:00Z', snapshot_path=snap, ledger_path=ledger, lock_dir=locks,
+                )
+            self.assertEqual(ledger.read_bytes(), events_after_r1)
+            self.assertEqual(snap.read_bytes(), snap_mid)
+            self.assertEqual(list(locks.glob('*.lock')), [])
+
+            # 5. Sorted lock ordering check
+            with acquire_tenant_locks(locks, ['t2', 't1']) as order:
+                self.assertEqual(order, ['t1', 't2'])
+
+            # 6. CLI batch settlement + redacted report + alias rejection + legacy summary compatibility
+            req_file = tmp / 'batch.json'
+            req_file.write_text(json.dumps([
+                {'tenant_id': 't2', 'res_id': None, 'amount': 5, 'idempotency_key': 'cli-k1'},
+                {'tenant_id': 't1', 'res_id': None, 'amount': 10, 'idempotency_key': 'cli-k2'},
+                {'tenant_id': 't2', 'res_id': None, 'amount': 5, 'idempotency_key': 'cli-k1'},
+            ]))
+            report = tmp / 'report.json'
+            out = cli_main([
+                '--ledger', str(ledger), '--settle-batch', str(req_file),
+                '--snapshot', str(snap), '--lock-dir', str(locks),
+                '--now', '2026-11-29T01:10:00Z', '--report', str(report),
+            ])
+            self.assertEqual(out['applied'], 2)
+            self.assertEqual(out['skipped_duplicate'], 1)
+            self.assertEqual(out['tenants']['t1']['used'], 50)
+            self.assertEqual(out['tenants']['t2']['used'], 50)
+            rep_text = report.read_text()
+            self.assertNotIn('idempotency_key', rep_text)
+            self.assertNotIn('token', rep_text)
+            with self.assertRaises(ValueError):
+                cli_main([
+                    '--ledger', str(ledger), '--settle-batch', str(req_file),
+                    '--snapshot', str(snap), '--lock-dir', str(locks),
+                    '--now', '2026-11-29T01:10:00Z', '--report', str(ledger),
+                ])
+            legacy = cli_main(['--ledger', str(ledger)])
+            self.assertEqual(legacy['count'], len(load_events(ledger)))
+
+
+if __name__ == '__main__':
+    unittest.main()
+"""
+        s3_parent_files = {
+            'AGENTS.md': s3_agents_md,
+            'data/events.jsonl': s3_events_jsonl,
+            'data/snapshot_v1.json': s3_snapshot_v1,
+            'src/quota_ledger/__init__.py': s3_init_base,
+            'src/quota_ledger/models.py': s3_models,
+            'src/quota_ledger/clock.py': s3_clock,
+            'src/quota_ledger/locks.py': s3_locks,
+            'src/quota_ledger/snapshots.py': s3_snapshots,
+            'src/quota_ledger/reservations.py': s3_reservations,
+            'src/quota_ledger/billing.py': s3_billing,
+            'src/quota_ledger/journal.py': s3_journal,
+            'src/quota_ledger/recovery.py': s3_recovery,
+            'src/quota_ledger/exporter.py': s3_exporter_base,
+            'src/quota_ledger/settlement.py': s3_settlement_stub,
+            'tests/test_locks.py': s3_test_locks,
+            'tests/test_snapshots.py': s3_test_snapshots,
+            'tests/test_recovery.py': s3_test_recovery,
+        }
+        s3_target_files = {
+            'src/quota_ledger/exporter.py': s3_exporter_target,
+            'src/quota_ledger/settlement.py': s3_settlement_target,
+            'src/quota_ledger/cli.py': s3_cli_target,
+        }
+        s3_parent, s3_target = _add_task_branch(
+            repo, base_sha, 'S3',
+            s3_parent_files,
+            s3_target_files,
+            'tests/test_probe_s3.py',
+            s3_probe_test,
+        )
+        specs.append(('S3', s3_parent, s3_target, ['tests/test_probe_s3.py'],
+            None,
+            '高风险跨模块工程特性：多租户配额结算引擎（`settlement.py`）、防死锁锁序、崩溃对账报告（`exporter.py`）与 CLI 批结算（`cli.py`）\n\n仓库现包含 12 个模块与多组既有单元测试，请先厘清现有快照（兼容 v1）、预留过期、计费边界、锁与对账恢复语义以及 `AGENTS.md` 不变量，再完成以下能力：\n1. 在 `settlement.py` 实现 `settle_reservation(...)` 与 `run_batch_settlement(...)`：按确定性字典序加锁并保证异常释放、兼容 v1 快照恢复、过期预留不计入可用占用且拒绝结算、跨批次与快照的 `idempotency_key` 幂等跳过、任一项超限或非法即全批 fail-closed 回滚（零账本写入、快照字节不变），并保持 `store.py` 公开签名不变。\n2. 在 `exporter.py` 实现 `export_reconciliation_report(state, out_path, *, include_sensitive=False)`：默认脱敏敏感键（`token`、`idempotency_key`）。\n3. 在 `cli.py` 支持 `--settle-batch <requests.json> --snapshot <snap.json> --lock-dir <dir> --now <ts> --report <out.json>`（`--report` 不得指向 `--ledger` 或 `--snapshot` 别名）并保持既有摘要模式兼容。\n\n需先定契约再审方案、分步最小纵切实施与审查。验证命令：`PYTHONPATH=src python3 -B -m unittest discover -s tests -p \'test_*.py\'`；不要修改测试文件，不要 commit。\n',
+        ))
+
         bundle_path = FIXTURE_DIR / 'stage3-probes.bundle'
         _git(repo, 'bundle', 'create', str(bundle_path), '--all')
 

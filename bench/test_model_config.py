@@ -27,9 +27,9 @@ class ModelConfigTest(unittest.TestCase):
         errors = validate_config(cfg, prices, check_pi=True)
         self.assertEqual(errors, [], f'Unexpected validation errors: {errors}')
         self.assertEqual(cfg.get('tiers'), {'expensive': 'tcuni/gpt-6.1-terra', 'cheap': 'tcuni/gpt-6-luna'})
-        expected_profiles = {'stage3-probe-fast', 'stage3-standard', 'stage3-standard-medium', 'stage3-all-cheap', 'lite-regression'}
+        expected_profiles = {'stage3-probe-fast', 'stage3-standard', 'stage3-standard-medium', 'stage3-all-cheap', 'stage3-claude', 'lite-regression'}
         self.assertEqual(set(cfg['profiles'].keys()), expected_profiles)
-        allowed_models = {'tcuni/gpt-6.1-terra', 'tcuni/gpt-6-luna'}
+        allowed_models = {'tcuni/gpt-6.1-terra', 'tcuni/gpt-6-luna', 'tcuni-claude/claude-sonnet-5-5', 'tcuni-claude/claude-opus-5-5'}
         for pname, prof in cfg['profiles'].items():
             self.assertIn(prof['root']['model'], allowed_models, pname)
             self.assertIn(prof['defaultModel'], allowed_models, pname)
@@ -56,6 +56,19 @@ class ModelConfigTest(unittest.TestCase):
             settings = json.loads((out_agent / 'settings.json').read_text(encoding='utf-8'))
             self.assertEqual(settings['subagents']['agentOverrides']['architect']['thinking'], 'high')
             self.assertEqual(settings['subagents']['agentOverrides']['reviewer']['thinking'], 'high')
+
+            claude_dir = tmp_path / 'out-claude'
+            claude_summary = materialize_profile(
+                profile_name='stage3-claude',
+                out_dir=claude_dir,
+                plugin_dir=REPO_ROOT,
+                base_agent_dir=base_agent,
+                config_path=self.config_path,
+                prices_path=self.prices_path,
+            )
+            self.assertEqual(claude_summary['rootModel'], 'tcuni-claude/claude-sonnet-5-5')
+            self.assertEqual(claude_summary['roles']['architect'], 'tcuni-claude/claude-opus-5-5')
+            self.assertEqual(claude_summary['roles']['worker'], 'tcuni-claude/claude-sonnet-5-5')
 
     def test_fault_injection_rejects_secrets_and_hardcoded_home_paths(self):
         from model_config import load_config, validate_config

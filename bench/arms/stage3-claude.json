@@ -1,0 +1,1 @@
+{"name": "stage3-claude", "mode": "native", "loadPlugin": true, "modelProfile": "stage3-claude", "rootModel": "tcuni-claude/claude-sonnet-5-5", "rootThinking": "medium", "pluginRef": "WORKTREE", "promptPrefix": ""}
