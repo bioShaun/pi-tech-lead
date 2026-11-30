@@ -385,7 +385,20 @@ def children(events, *, main=None, bundle=None):
             problems.append("subagent tool returned isError")
         if any("API error (" in str(item.get("text", "")) for item in result.get("content") or [] if isinstance(item, dict)):
             problems.append("subagent provider error")
-        if details.get("asyncId") or details.get("background") or details.get("wait"):
+        wait_info = details.get("wait")
+        wait_resolved = (
+            event.get("toolName") == "bg_wait"
+            and mode == "management"
+            and not details.get("asyncId")
+            and not details.get("background")
+            and isinstance(wait_info, dict)
+            and wait_info.get("reason") == "window_elapsed"
+            and isinstance(wait_info.get("activeRunIds"), list)
+            and bool(wait_info.get("activeRunIds"))
+            and not wait_info.get("activeProviderItems")
+            and all(isinstance(rid, str) and any(key[0] == rid for key in terminals) for rid in wait_info["activeRunIds"])
+        )
+        if details.get("asyncId") or details.get("background") or (wait_info and not wait_resolved):
             if not any(key[0] == details.get('asyncId') for key in terminals):
                 problems.append("nonterminal/asynchronous subagent result")
         groups = [(details.get("runId"), rows)]

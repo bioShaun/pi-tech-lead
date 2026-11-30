@@ -37,4 +37,5 @@
 
 - 所有脚本、配置校验、L0 离线分析、L1/L2 `goldcheck.sh`、单测与故障注入测试全部使用 `TMPDIR=/project/tmp/...` 通过，零付费 LLM 调用。
 - `TMPDIR=/project/tmp/... npm run test:release:isolated` 通过，且 `python3 bench/worktree-dirty.py .` 退出码为 `0`。
-- 当前版本实跑基准已生成并归档至 `docs/stage3-baseline-2026-11-29.md`（`@l1-core` 12 次 + `@l2-portable` 6 次）。
+- `bench/prices.json` + `bench/summarize.py` + `bench/stage3_trace_eval.py` 支持按生产角色分档模拟计价（`--weight stage3`：`root`/`worker`/`scout` 按 Sonnet `$2/$10/$0.20/$2.50`，`architect`/`reviewer`/`oracle` 与 `direct` 对照按 Opus `$5/$25/$0.50/$6.25`；并保留 `--weight opus-root` 与 `--weight sonnet` 参照档及 `actual_total_cost` 实付对照）。
+- 当前版本实跑基准已生成并归档至 `docs/stage3-baseline-2026-11-29.md`（`@l1-core` 12 次 + `@l2-portable` 6 次，含测试实付花费与 `--weight stage3` 生产模拟花费双口径分析）。

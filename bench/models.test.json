@@ -63,6 +63,23 @@
         "oracle": {"model": "tcuni/gpt-6.1-terra", "thinking": "high"}
       }
     },
+    "stage3-standard-medium": {
+      "description": "Expensive-Root medium-thinking Native control: terra:medium Root + terra:high architect/reviewer + luna worker/scout",
+      "mode": "native",
+      "loadPlugin": true,
+      "root": {
+        "model": "tcuni/gpt-6.1-terra",
+        "thinking": "medium"
+      },
+      "defaultModel": "tcuni/gpt-6-luna",
+      "roles": {
+        "architect": {"model": "tcuni/gpt-6.1-terra", "thinking": "high"},
+        "worker": {"model": "tcuni/gpt-6-luna", "thinking": "medium"},
+        "scout": {"model": "tcuni/gpt-6-luna", "thinking": "low"},
+        "reviewer": {"model": "tcuni/gpt-6.1-terra", "thinking": "high"},
+        "oracle": {"model": "tcuni/gpt-6.1-terra", "thinking": "high"}
+      }
+    },
     "stage3-all-cheap": {
       "description": "All-cheap luna ablation baseline across Root and all subagent roles",
       "mode": "native",

@@ -1,0 +1,1 @@
+{"name": "stage3-standard-medium", "mode": "native", "loadPlugin": true, "modelProfile": "stage3-standard-medium", "rootModel": "tcuni/gpt-6.1-terra", "rootThinking": "medium", "pluginRef": "WORKTREE", "promptPrefix": ""}

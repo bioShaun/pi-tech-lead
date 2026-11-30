@@ -15,7 +15,7 @@ while (($#)); do
 done
 [[ $REPS =~ ^[1-9][0-9]*$ && $PARALLEL =~ ^[1-9][0-9]*$ ]] || { echo 'reps and parallel must be positive integers' >&2; exit 2; }
 # Each run gets up to MAX_ATTEMPTS tries; failed attempts go to void/ and only the last one writes STOP.
-MAX_ATTEMPTS=${BENCH_MAX_ATTEMPTS:-2}; RETRY_DELAY=${BENCH_RETRY_DELAY:-120}; RUN_TIMEOUT=${BENCH_RUN_TIMEOUT:-3600}
+MAX_ATTEMPTS=${BENCH_MAX_ATTEMPTS:-2}; RETRY_DELAY=${BENCH_RETRY_DELAY:-30}; RUN_TIMEOUT=${BENCH_RUN_TIMEOUT:-3600}
 [[ $RUN_TIMEOUT =~ ^[1-9][0-9]*$ ]] || { echo 'BENCH_RUN_TIMEOUT must be a positive integer' >&2; exit 2; }
 [[ $MAX_ATTEMPTS =~ ^[1-9][0-9]*$ && $RETRY_DELAY =~ ^[0-9]+$ ]] || { echo 'BENCH_MAX_ATTEMPTS must be a positive integer and BENCH_RETRY_DELAY a non-negative integer' >&2; exit 2; }
 if [[ $TASKS_CSV == @* ]]; then
@@ -113,6 +113,7 @@ PY
   done
 done <<< "$ORDER"
 lanes=${#ids[@]}; (( lanes > PARALLEL )) && lanes=$PARALLEL
+if (( DRY )); then LANE_SKIP_HEALTH=${BENCH_SKIP_HEALTH:-0}; else LANE_SKIP_HEALTH=1; fi
 for ((k=0;k<lanes;k++)); do
   lane=$OUT/lanes/lane-$k.sh
   # No set -e: a failed run must not end the lane; provider errors stop lanes via $OUT/STOP.
@@ -135,9 +136,9 @@ PY
 )
       else arm_ref=; fi
       if [[ $arm_ref == WORKTREE && -n $worktree_sha ]]; then
-        printf '  env BENCH_OUT=%q BENCH_PLUGIN_REF=%q BENCH_ATTEMPT="$attempt" BENCH_MAX_ATTEMPTS=%d BENCH_RUN_TIMEOUT=%d %q %q %q %q; rc=$?\n' "$OUT" "$worktree_sha" "$MAX_ATTEMPTS" "$RUN_TIMEOUT" "$ROOT/bench/run.sh" "${taskof[$id]}" "${armof[$id]}" "${repof[$id]}"
+        printf '  env BENCH_OUT=%q BENCH_PLUGIN_REF=%q BENCH_SKIP_HEALTH=%q BENCH_ATTEMPT="$attempt" BENCH_MAX_ATTEMPTS=%d BENCH_RUN_TIMEOUT=%d %q %q %q %q; rc=$?\n' "$OUT" "$worktree_sha" "${LANE_SKIP_HEALTH:-1}" "$MAX_ATTEMPTS" "$RUN_TIMEOUT" "$ROOT/bench/run.sh" "${taskof[$id]}" "${armof[$id]}" "${repof[$id]}"
       else
-        printf '  env BENCH_OUT=%q BENCH_ATTEMPT="$attempt" BENCH_MAX_ATTEMPTS=%d BENCH_RUN_TIMEOUT=%d %q %q %q %q; rc=$?\n' "$OUT" "$MAX_ATTEMPTS" "$RUN_TIMEOUT" "$ROOT/bench/run.sh" "${taskof[$id]}" "${armof[$id]}" "${repof[$id]}"
+        printf '  env BENCH_OUT=%q BENCH_SKIP_HEALTH=%q BENCH_ATTEMPT="$attempt" BENCH_MAX_ATTEMPTS=%d BENCH_RUN_TIMEOUT=%d %q %q %q %q; rc=$?\n' "$OUT" "${LANE_SKIP_HEALTH:-1}" "$MAX_ATTEMPTS" "$RUN_TIMEOUT" "$ROOT/bench/run.sh" "${taskof[$id]}" "${armof[$id]}" "${repof[$id]}"
       fi
       printf '  (( rc == 5 )) || break\n'
       printf '  d="$OUT/void/%s-attempt$attempt-$(date +%%Y%%m%%dT%%H%%M%%S)"; mkdir -p "$d"; shopt -s nullglob; files=("$OUT/runs/%s."*); if ((${#files[@]})); then mv "${files[@]}" "$d"/; fi\n' "$id" "$id"
@@ -158,6 +159,69 @@ PY
   fi
 done
 if (( DRY )); then exit 0; fi
+if [[ ${BENCH_SKIP_HEALTH:-0} == 1 ]]; then
+  echo "campaign health preflight: skipped" | tee -a "$OUT/campaign.log"
+else
+  PREFLIGHT_MODELS=$(python3 - "$ROOT" "${ARMS[@]}" <<'PY'
+import json, os, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+arms = sys.argv[2:]
+try:
+    cfg = json.loads((root / 'bench' / 'models.test.json').read_text(encoding='utf-8'))
+except (OSError, ValueError):
+    cfg = {}
+base_dir = pathlib.Path(os.environ.get('PI_CODING_AGENT_DIR') or (pathlib.Path.home() / '.pi' / 'agent'))
+try:
+    base_settings = json.loads((base_dir / 'settings.json').read_text(encoding='utf-8')).get('subagents', {})
+except (OSError, ValueError):
+    base_settings = {}
+models = []
+seen = set()
+def add(m):
+    if isinstance(m, str) and m and m not in seen:
+        seen.add(m)
+        models.append(m)
+for name in arms:
+    try:
+        arm = json.loads((root / 'bench' / 'arms' / f'{name}.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        continue
+    add(arm.get('rootModel'))
+    mode = arm.get('mode', '')
+    if mode == 'direct':
+        continue
+    load_p = bool(arm.get('loadPlugin', False))
+    roles = ('worker', 'scout', 'architect', 'reviewer') if (mode == 'native' and load_p) else (('worker', 'scout', 'oracle', 'reviewer') if mode == 'native' else ('worker', 'scout', 'planner-validator', 'reviewer'))
+    prof_name = arm.get('modelProfile') or ''
+    if prof_name and prof_name in (cfg.get('profiles') or {}):
+        prof = cfg['profiles'][prof_name]
+        prof_roles = prof.get('roles') or {}
+        default_m = prof.get('defaultModel', '')
+        for r in roles:
+            add((prof_roles.get(r) or {}).get('model') or default_m)
+    else:
+        overrides = base_settings.get('agentOverrides') or {}
+        default_m = base_settings.get('defaultModel', '')
+        for r in roles:
+            add((overrides.get(r) or {}).get('model') or default_m)
+print('\n'.join(models))
+PY
+)
+  health_count=0
+  for m in $PREFLIGHT_MODELS; do
+    health_count=$((health_count + 1))
+    health_err=$(mktemp -p "$OUT" health.XXXXXX)
+    health_out=$(timeout 120 pi -ne --no-session --model "$m" -p "reply OK" </dev/null 2>"$health_err") && health_rc=0 || health_rc=$?
+    health_msg=$(tail -n 1 "$health_err"); rm -f "$health_err"
+    if (( health_rc != 0 )) || ! grep -Eqiw 'ok' <<<"$health_out"; then
+      last_line=$(tail -n 1 <<<"${health_msg:-$health_out}")
+      line="BLOCKED health $m: ${last_line:-exit $health_rc}"
+      echo "$line" | tee -a "$OUT/campaign.log" >&2
+      exit 3
+    fi
+  done
+  echo "campaign health preflight: ok ($health_count unique models)" | tee -a "$OUT/campaign.log"
+fi
 if (( LOCAL )); then
   echo "local preflight: --local mode active (lanes=$lanes, log=$OUT/campaign.log)" | tee -a "$OUT/campaign.log"
   pids=()

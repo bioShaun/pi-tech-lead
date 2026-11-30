@@ -217,6 +217,138 @@ console.log("PROBE_CASES_OK");
             self.assertEqual(rec['by_agent']['worker']['runs'], 1)
             self.assertAlmostEqual(rec['by_agent']['architect']['cost'], (1000 * 1 + 200 * 5) / 1e6, places=6)
 
+    def test_summarize_stage3_role_weights_and_fault_injection(self):
+        from native_results import collect_bundle
+        from summarize import parse_run
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            runs = Path(tmp) / 'runs'
+            source_dir = Path(tmp) / 'source'
+            runs.mkdir()
+            source_dir.mkdir()
+
+            def write_native_run(rid, child_specs, root_model='tcuni/gpt-6-luna'):
+                (runs / f'{rid}.meta.json').write_text(json.dumps({
+                    'task': {'id': rid.split('-', 1)[0]},
+                    'arm': {'name': 'stage3-probe-fast', 'mode': 'native', 'rootModel': root_model},
+                    'rep': 1,
+                }))
+                (runs / f'{rid}.exit').write_text('0\n')
+                (runs / f'{rid}.wall').write_text('10\n')
+                (runs / f'{rid}.eval.json').write_text(json.dumps({'pass': True, 'valid': True}))
+
+                root_usage = {'input': 2000, 'output': 400, 'cacheRead': 10000, 'cacheWrite': 500}
+                events = [
+                    {'type': 'message_end', 'message': {'role': 'assistant', 'usage': root_usage, 'content': [
+                        {'type': 'toolCall', 'id': cid, 'name': 'subagent', 'arguments': {'agent': agent, 'task': 'do'}}
+                        for cid, agent, _, _ in child_specs
+                    ]}},
+                ]
+                for cid, agent, model, u in child_specs:
+                    provider, model_id = model.split('/', 1)
+                    run_id = f'{rid}-{cid}'
+                    meta_path = source_dir / f'{run_id}_{agent}_0_meta.json'
+                    tr_path = source_dir / f'{run_id}_{agent}_0_transcript.jsonl'
+                    meta_path.write_text(json.dumps({
+                        'runId': run_id, 'index': 0, 'agent': agent, 'model': model, 'exitCode': 0, 'usage': u,
+                    }))
+                    tr_path.write_text(json.dumps({
+                        'recordType': 'message', 'runId': run_id, 'childIndex': 0, 'agent': agent,
+                        'message': {'role': 'assistant', 'provider': provider, 'model': model_id, 'stopReason': 'stop', 'usage': u},
+                    }) + '\n')
+                    events.append({'type': 'tool_execution_start', 'toolCallId': cid, 'toolName': 'subagent', 'args': {'agent': agent, 'task': 'do'}})
+                    events.append({'type': 'tool_execution_end', 'toolCallId': cid, 'toolName': 'subagent', 'result': {'content': [], 'details': {
+                        'mode': 'single', 'runId': run_id,
+                        'results': [{'index': 0, 'agent': agent, 'exitCode': 0, 'model': model, 'usage': u,
+                                     'artifactPaths': {'metadataPath': str(meta_path), 'transcriptPath': str(tr_path)}}],
+                    }}})
+                main_jsonl = runs / f'{rid}.jsonl'
+                main_jsonl.write_text('\n'.join(map(json.dumps, events)) + '\n')
+                bundle = runs / f'{rid}.native-evidence'
+                self.assertTrue(collect_bundle(main_jsonl, source_dir, bundle))
+                return bundle
+
+            child_u = {'input': 1000, 'output': 200, 'cacheRead': 4000, 'cacheWrite': 100}
+            specs = [
+                ('c1', 'architect', 'tcuni/gpt-6.1-terra', child_u),
+                ('c2', 'worker', 'tcuni/gpt-6-luna', child_u),
+                ('c3', 'reviewer', 'tcuni/gpt-6.1-terra', child_u),
+                ('c4', 'scout', 'tcuni/gpt-6-luna', child_u),
+            ]
+            bundle = write_native_run('P2-stage3-probe-fast-1', specs)
+            sonnet_rate = lambda u: (u['input'] * 2 + u['output'] * 10 + u['cacheRead'] * 0.2 + u['cacheWrite'] * 2.5) / 1e6
+            opus_rate = lambda u: (u['input'] * 5 + u['output'] * 25 + u['cacheRead'] * 0.5 + u['cacheWrite'] * 6.25) / 1e6
+            root_u = {'input': 2000, 'output': 400, 'cacheRead': 10000, 'cacheWrite': 500}
+
+            rec_actual, unk_actual = parse_run(runs, 'P2-stage3-probe-fast-1', 'actual', bundle=bundle)
+            self.assertEqual(unk_actual, [])
+            rec_stage3, unk_stage3 = parse_run(runs, 'P2-stage3-probe-fast-1', 'stage3', bundle=bundle)
+            self.assertEqual(unk_stage3, [])
+            self.assertAlmostEqual(rec_stage3['root_cost'], sonnet_rate(root_u))
+            self.assertAlmostEqual(rec_stage3['by_agent']['worker']['cost'], sonnet_rate(child_u))
+            self.assertAlmostEqual(rec_stage3['by_agent']['scout']['cost'], sonnet_rate(child_u))
+            self.assertAlmostEqual(rec_stage3['by_agent']['architect']['cost'], opus_rate(child_u))
+            self.assertAlmostEqual(rec_stage3['by_agent']['reviewer']['cost'], opus_rate(child_u))
+            self.assertAlmostEqual(rec_stage3['actual_total_cost'], rec_actual['total_cost'])
+
+            rec_opus_root, unk_opus_root = parse_run(runs, 'P2-stage3-probe-fast-1', 'opus-root', bundle=bundle)
+            self.assertEqual(unk_opus_root, [])
+            self.assertAlmostEqual(rec_opus_root['root_cost'], opus_rate(root_u))
+            self.assertAlmostEqual(rec_opus_root['by_agent']['worker']['cost'], sonnet_rate(child_u))
+            self.assertAlmostEqual(rec_opus_root['by_agent']['scout']['cost'], sonnet_rate(child_u))
+            self.assertAlmostEqual(rec_opus_root['by_agent']['architect']['cost'], opus_rate(child_u))
+            self.assertAlmostEqual(rec_opus_root['by_agent']['reviewer']['cost'], opus_rate(child_u))
+
+            # Direct run pricing: stage3 uses Opus for direct solo, sonnet weight uses Sonnet
+            direct_rid = 'S1-direct-terra-1'
+            (runs / f'{direct_rid}.meta.json').write_text(json.dumps({
+                'task': {'id': 'S1'},
+                'arm': {'name': 'direct-terra', 'mode': 'direct', 'rootModel': 'tcuni/gpt-6.1-terra'},
+                'rep': 1,
+            }))
+            (runs / f'{direct_rid}.exit').write_text('0\n')
+            (runs / f'{direct_rid}.wall').write_text('5\n')
+            (runs / f'{direct_rid}.eval.json').write_text(json.dumps({'pass': True, 'valid': True}))
+            (runs / f'{direct_rid}.jsonl').write_text(json.dumps({'type': 'message_end', 'message': {'role': 'assistant', 'usage': root_u}}) + '\n')
+            rec_direct_stage3, _ = parse_run(runs, direct_rid, 'stage3')
+            rec_direct_sonnet, _ = parse_run(runs, direct_rid, 'sonnet')
+            self.assertAlmostEqual(rec_direct_stage3['root_cost'], opus_rate(root_u))
+            self.assertAlmostEqual(rec_direct_sonnet['root_cost'], sonnet_rate(root_u))
+
+            # Fault injection A: unmapped agent role must fail closed
+            rogue_bundle = write_native_run('P3-stage3-probe-fast-1', [('c5', 'rogue-role', 'tcuni/gpt-6-luna', child_u)])
+            rec_rogue, unk_rogue = parse_run(runs, 'P3-stage3-probe-fast-1', 'stage3', bundle=rogue_bundle)
+            self.assertIn('role:rogue-role', unk_rogue)
+            self.assertIsNone(rec_rogue['child_cost'])
+            self.assertIsNone(rec_rogue['total_cost'])
+            cli_out = runs.parent / 'summary.stage3.json'
+            cli_proc = subprocess.run(
+                [sys.executable, '-B', str(BENCH / 'summarize.py'), str(runs), '--weight', 'stage3', '--json', str(cli_out)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(cli_proc.returncode, 1)
+            self.assertIn('UNPRICED child model: role:rogue-role', cli_proc.stdout)
+
+            # Fault injection B: unknown model with valid mapped role must still fail closed
+            unk_rid = 'P5a-stage3-probe-fast-1'
+            (runs / f'{unk_rid}.meta.json').write_text(json.dumps({
+                'task': {'id': 'P5a'},
+                'arm': {'name': 'stage3-probe-fast', 'mode': 'native', 'rootModel': 'tcuni/gpt-6-luna'},
+                'rep': 1,
+            }))
+            (runs / f'{unk_rid}.exit').write_text('0\n')
+            (runs / f'{unk_rid}.eval.json').write_text(json.dumps({'pass': True, 'valid': True}))
+            (runs / f'{unk_rid}.jsonl').write_text(
+                json.dumps({'type': 'message_end', 'message': {'role': 'assistant', 'usage': root_u}}) + '\n' +
+                json.dumps({'type': 'tool_execution_end', 'toolName': 'subagent', 'result': {'content': [], 'details': {
+                    'mode': 'single', 'runId': 'unk-run',
+                    'results': [{'index': 0, 'agent': 'worker', 'exitCode': 0, 'model': 'unknown/model', 'usage': child_u}],
+                }}}) + '\n'
+            )
+            rec_unk_model, unk_model = parse_run(runs, unk_rid, 'stage3')
+            self.assertEqual(unk_model, ['unknown/model'])
+            self.assertIsNone(rec_unk_model['child_cost'])
+            self.assertIsNone(rec_unk_model['total_cost'])
+
     def test_campaign_expands_suite_and_rejects_missing_suite(self):
         ok = subprocess.run(
             ['bash', str(BENCH / 'campaign.sh'), 'suite-test-dry', '1', '@l1-core', 'stage3-probe-fast', '--dry-run'],
@@ -248,6 +380,92 @@ console.log("PROBE_CASES_OK");
         local_dir = Path('/project/tmp/ppo-bench/results/suite-local-dry')
         if local_dir.exists():
             shutil.rmtree(local_dir)
+
+        fast_dry = subprocess.run(
+            ['bash', str(BENCH / 'campaign.sh'), 'suite-fast-dry', '1', '@l1-fast', 'stage3-standard-medium', '--local', '--dry-run'],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(fast_dry.returncode, 0, fast_dry.stderr)
+        self.assertIn('P1', fast_dry.stdout)
+        self.assertIn('P5b', fast_dry.stdout)
+        self.assertNotIn('P3', fast_dry.stdout)
+        fast_dir = Path('/project/tmp/ppo-bench/results/suite-fast-dry')
+        if fast_dir.exists():
+            shutil.rmtree(fast_dir)
+
+    def test_campaign_deduplicates_health_check_and_aborts_on_failure(self):
+        import shutil
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            root = Path(tmp) / 'repo'
+            for d in ('bench/arms', 'bench/tasks', 'bin', 'home/.pi/agent'):
+                (root / d).mkdir(parents=True)
+            (root / 'home/.pi/agent/settings.json').write_text(json.dumps({'subagents': {'defaultModel': 'tcuni/gpt-6-luna'}}))
+            for fname in ('campaign.sh', 'worktree-dirty.py', 'models.test.json', 'prices.json', 'suites.json'):
+                (root / 'bench' / fname).write_bytes((BENCH / fname).read_bytes())
+            for arm_name in ('stage3-standard.json', 'stage3-standard-medium.json'):
+                (root / 'bench/arms' / arm_name).write_bytes((BENCH / 'arms' / arm_name).read_bytes())
+            (root / 'bench/run.sh').write_text(
+                '#!/usr/bin/env bash\n'
+                'echo "RUN $1 $2 $3 skip=${BENCH_SKIP_HEALTH:-0}" >> "$BENCH_OUT/runs.log"\n'
+            )
+            (root / 'bench/run.sh').chmod(0o755)
+            (root / 'bench/campaign.sh').chmod(0o755)
+            health_log = Path(tmp) / 'health.log'
+            (root / 'bin/git').write_text('#!/bin/sh\ncase "$3" in rev-parse) echo testsha;; show) echo \'{"files":[]}\';; esac\n')
+            (root / 'bin/pi').write_text(
+                '#!/usr/bin/env bash\n'
+                'model=""\n'
+                'while (($#)); do\n'
+                '  if [[ $1 == --model ]]; then model=$2; shift 2; else shift; fi\n'
+                'done\n'
+                'echo "$model" >> "$TEST_HEALTH_LOG"\n'
+                'if [[ -n ${FAIL_HEALTH_MODEL:-} && $model == "$FAIL_HEALTH_MODEL" ]]; then\n'
+                '  echo "provider down" >&2\n'
+                '  exit 9\n'
+                'fi\n'
+                'echo "OK"\n'
+            )
+            for p in ('bin/git', 'bin/pi'):
+                (root / p).chmod(0o755)
+
+            ok_name = f'test-health-ok-{os.getpid()}'
+            bad_name = f'test-health-bad-{os.getpid()}'
+            ok_out = Path('/project/tmp/ppo-bench/results') / ok_name
+            bad_out = Path('/project/tmp/ppo-bench/results') / bad_name
+            env = {
+                **os.environ,
+                'HOME': str(root / 'home'),
+                'PATH': str(root / 'bin') + ':' + os.environ['PATH'],
+                'TEST_HEALTH_LOG': str(health_log),
+            }
+            env.pop('BENCH_SKIP_HEALTH', None)
+            env.pop('FAIL_HEALTH_MODEL', None)
+            try:
+                ok = subprocess.run(
+                    ['bash', str(root / 'bench/campaign.sh'), ok_name, '1', 'P1,P5a', 'stage3-standard,stage3-standard-medium', '--local', '--parallel', '2'],
+                    env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+                checked = health_log.read_text(encoding='utf-8').splitlines()
+                self.assertEqual(checked, ['tcuni/gpt-6.1-terra', 'tcuni/gpt-6-luna'])
+                runs = (ok_out / 'runs.log').read_text(encoding='utf-8').splitlines()
+                self.assertEqual(len(runs), 4)
+                self.assertTrue(all('skip=1' in r for r in runs), runs)
+
+                # Fault injection: failed health check must block before any run starts
+                health_log.unlink()
+                bad_env = {**env, 'FAIL_HEALTH_MODEL': 'tcuni/gpt-6-luna'}
+                bad = subprocess.run(
+                    ['bash', str(root / 'bench/campaign.sh'), bad_name, '1', 'P1', 'stage3-standard', '--local', '--parallel', '1'],
+                    env=bad_env, capture_output=True, text=True,
+                )
+                self.assertEqual(bad.returncode, 3, bad.stdout + bad.stderr)
+                self.assertIn('BLOCKED health tcuni/gpt-6-luna', bad.stderr)
+                self.assertFalse((bad_out / 'runs.log').exists())
+            finally:
+                for d in (ok_out, bad_out):
+                    if d.exists():
+                        shutil.rmtree(d)
 
 
 if __name__ == '__main__':

@@ -4,6 +4,12 @@
     "type": "traces",
     "path": "bench/fixtures/stage3-traces"
   },
+  "l1-fast": {
+    "description": "Fast Stage 3 behavioral smoke gate (local skip and plan-review approval/block)",
+    "type": "tasks",
+    "recommendedArm": "stage3-standard",
+    "tasks": ["P1", "P5a", "P5b"]
+  },
   "l1-core": {
     "description": "Default fast Stage 3 behavioral micro-probe gate (6 core probes)",
     "type": "tasks",

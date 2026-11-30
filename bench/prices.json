@@ -2,7 +2,48 @@
   "weights": {
     "opus": {"in": 5, "out": 25, "cacheRead": 0.5, "cacheWrite": 6.25},
     "astra": {"in": 10, "out": 50, "cacheRead": 1, "cacheWrite": 12.5},
-    "sol": {"in": 2, "out": 10, "cacheRead": 0.2, "cacheWrite": 2.5}
+    "sol": {"in": 2, "out": 10, "cacheRead": 0.2, "cacheWrite": 2.5},
+    "sonnet": {"in": 2, "out": 10, "cacheRead": 0.2, "cacheWrite": 2.5}
+  },
+  "roleWeights": {
+    "stage3": {
+      "description": "Stage 3 production role pricing: Sonnet-tier root/worker/scout/validator, Opus-tier architect/reviewer/oracle; direct/lite root priced at Opus",
+      "root": "sonnet",
+      "modeRoot": {
+        "direct": "opus",
+        "lite": "opus",
+        "native": "sonnet"
+      },
+      "roles": {
+        "worker": "sonnet",
+        "scout": "sonnet",
+        "explorer": "sonnet",
+        "validator": "sonnet",
+        "planner-validator": "sonnet",
+        "architect": "opus",
+        "reviewer": "opus",
+        "oracle": "opus"
+      }
+    },
+    "opus-root": {
+      "description": "Expensive-Root control pricing: Opus-tier root/architect/reviewer/oracle, Sonnet-tier worker/scout/validator",
+      "root": "opus",
+      "modeRoot": {
+        "direct": "opus",
+        "lite": "opus",
+        "native": "opus"
+      },
+      "roles": {
+        "worker": "sonnet",
+        "scout": "sonnet",
+        "explorer": "sonnet",
+        "validator": "sonnet",
+        "planner-validator": "sonnet",
+        "architect": "opus",
+        "reviewer": "opus",
+        "oracle": "opus"
+      }
+    }
   },
   "models": {
     "tcuni-luna/gpt-6-luna": {"in": 0.1, "out": 0.5, "cacheRead": 0.01, "cacheWrite": 0.125},

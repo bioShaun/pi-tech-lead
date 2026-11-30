@@ -53,6 +53,15 @@ class Stage3TraceEvalTest(unittest.TestCase):
         self.assertIn('root', agg['role_cost'])
         self.assertIn('architect', agg['role_cost'])
         self.assertGreater(agg['role_cost']['architect'], 0)
+        self.assertIn('simulated_role_cost', agg)
+        self.assertIn('simulated_total_cost', agg)
+        happy_sim = by_name['01-stage3-happy-path.jsonl']['simulated_role_cost']
+        self.assertAlmostEqual(happy_sim['root'], (20000 * 2 + 1000 * 10) / 1e6)
+        self.assertAlmostEqual(happy_sim['scout'], (2000 * 2 + 300 * 10) / 1e6)
+        self.assertAlmostEqual(happy_sim['worker'], (2000 * 2 + 300 * 10) / 1e6)
+        self.assertAlmostEqual(happy_sim['architect'], (2000 * 5 + 300 * 25) / 1e6)
+        self.assertAlmostEqual(happy_sim['reviewer'], (2000 * 5 + 300 * 25) / 1e6)
+        self.assertAlmostEqual(agg['simulated_total_cost'], sum(agg['simulated_role_cost'].values()))
 
     def test_fault_injections_word_boundary_unbounded_loop_and_illegal_draft(self):
         from stage3_trace_eval import analyze_session

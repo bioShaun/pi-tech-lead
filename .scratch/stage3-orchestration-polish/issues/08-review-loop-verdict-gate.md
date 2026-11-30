@@ -45,3 +45,17 @@ python3 bench/summarize.py /project/tmp/ppo-bench/results/review-gate-l2/runs --
 ```
 
 若仅针对复测目标点抽跑（省费），可将 `@l1-core` 替换为 `P3,P5a,P5b`，将 `@l2-portable` 替换为 `S2`。
+
+## Results（2026-11-30 定向复测：`n=2`）
+
+- 归档目录：`/project/tmp/ppo-bench/results/review-gate-l1`（12/12 `valid=True`）与 `/project/tmp/ppo-bench/results/review-gate-l2`（4/4 `valid=True`，插件 commit `2e0e505`；续跑前修复了 [bench/native_results.py](../../../bench/native_results.py) 对 `bg_wait` `window_elapsed` 中间事件的误判并补入 [bench/test_native.py](../../../bench/test_native.py)）。
+- **L1（`P3, P5a, P5b × 2`）**：
+  - `P5a`：4/4 PASS（功能 & 探针），全部 `reviewer=1`；`probe-fast` 模拟 `$0.1523`/`$0.1800`，`standard` `$0.1889`/`$0.1805`（基线 `$0.1358`/`$0.2197`）。
+  - `P5b`：4/4 PASS（功能 & 探针），全部 `worker=0, reviewer=1`；模拟 `$0.1028`–`$0.1323`（基线 `standard` 曾误派 `worker` 致探针失败且花 `$0.2086`）。
+  - `P3`：功能 `3/4 PASS`（基线 `0/2`），全部 `plan_review_rounds=1`；因落盘实施并走完实现审查，模拟 `$0.6566`–`$1.5990`（`probe-fast-2` 失败于第 4/5 节顺序约束）。
+- **L2（`S2 × 2`，仅 `stage3-probe-fast` 与 `stage3-standard`）**：
+  - 4/4 功能 PASS、`valid=True`，零次出现基线中的“TOCTOU/symlink/hardlink 死循环”或“实现审不过退回重审方案”；复审均精准收敛为只审修复项。
+  - `S2-stage3-probe-fast`：`#1` `rev=2`（`$0.1147`，总 `$0.5052`，**-41%**）；`#2` `rev=3`（`$0.2989`，总 `$0.8644`）；中位/均值 `$0.6848`（基线 `$0.8588`）。
+  - `S2-stage3-standard`：`#1` `rev=4`（`$0.3787`，总 `$1.3570`，第 3 轮实现审出 `cli.py` `strict` 下 `tenants` 集合真 bug 并定点修过）；`#2` `rev=3`（`$0.2749`，总 `$1.0476`）；中位/均值 `$1.2023`（基线 `$1.1093`）。Root 仍维持 `63` 轮（`$0.5057`–`$0.6135`）。
+- **后续测试约定**：因 `luna` Root 在 `-p` 异步模式下重试率高且与 `Sonnet` 行为不一致，后续回归只跑 `stage3-standard`（`terra` Root），必要时再用少量真实 `Sonnet` 校准。
+

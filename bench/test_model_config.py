@@ -27,7 +27,7 @@ class ModelConfigTest(unittest.TestCase):
         errors = validate_config(cfg, prices, check_pi=True)
         self.assertEqual(errors, [], f'Unexpected validation errors: {errors}')
         self.assertEqual(cfg.get('tiers'), {'expensive': 'tcuni/gpt-6.1-terra', 'cheap': 'tcuni/gpt-6-luna'})
-        expected_profiles = {'stage3-probe-fast', 'stage3-standard', 'stage3-all-cheap', 'lite-regression'}
+        expected_profiles = {'stage3-probe-fast', 'stage3-standard', 'stage3-standard-medium', 'stage3-all-cheap', 'lite-regression'}
         self.assertEqual(set(cfg['profiles'].keys()), expected_profiles)
         allowed_models = {'tcuni/gpt-6.1-terra', 'tcuni/gpt-6-luna'}
         for pname, prof in cfg['profiles'].items():
@@ -35,6 +35,27 @@ class ModelConfigTest(unittest.TestCase):
             self.assertIn(prof['defaultModel'], allowed_models, pname)
             for rname, rcfg in prof['roles'].items():
                 self.assertIn(rcfg['model'], allowed_models, f'{pname}.{rname}')
+
+    def test_stage3_standard_medium_sets_medium_root_and_high_review_roles(self):
+        from model_config import materialize_profile
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            tmp_path = Path(tmp)
+            base_agent = tmp_path / 'base-agent'
+            out_agent = tmp_path / 'out-agent'
+            base_agent.mkdir()
+            summary = materialize_profile(
+                profile_name='stage3-standard-medium',
+                out_dir=out_agent,
+                plugin_dir=REPO_ROOT,
+                base_agent_dir=base_agent,
+                config_path=self.config_path,
+                prices_path=self.prices_path,
+            )
+            self.assertEqual(summary['rootModel'], 'tcuni/gpt-6.1-terra')
+            self.assertEqual(summary['rootThinking'], 'medium')
+            settings = json.loads((out_agent / 'settings.json').read_text(encoding='utf-8'))
+            self.assertEqual(settings['subagents']['agentOverrides']['architect']['thinking'], 'high')
+            self.assertEqual(settings['subagents']['agentOverrides']['reviewer']['thinking'], 'high')
 
     def test_fault_injection_rejects_secrets_and_hardcoded_home_paths(self):
         from model_config import load_config, validate_config

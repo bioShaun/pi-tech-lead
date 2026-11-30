@@ -26,6 +26,17 @@ def _price(usage, model_name, prices):
     return sum((usage.get(k) or 0) * p[short] for k, short in zip(FIELDS, ('in', 'out', 'cacheRead', 'cacheWrite'))) / 1e6
 
 
+def _sim_price(usage, role_name, prices, role_weight='stage3'):
+    if not isinstance(usage, dict):
+        return 0.0
+    rw = ((prices or {}).get('roleWeights') or {}).get(role_weight) or {}
+    tier = rw.get('root') if role_name == 'root' else (rw.get('roles') or {}).get(role_name)
+    p = ((prices or {}).get('weights') or {}).get(tier) if tier else None
+    if not p:
+        return 0.0
+    return sum((usage.get(k) or 0) * p[short] for k, short in zip(FIELDS, ('in', 'out', 'cacheRead', 'cacheWrite'))) / 1e6
+
+
 def _extract_text(content):
     if isinstance(content, str):
         return content
@@ -111,6 +122,7 @@ def analyze_session(path, prices=None):
 
     role_usage = {r: {k: 0 for k in FIELDS} for r in ('root', 'architect', 'scout', 'worker', 'reviewer')}
     role_cost = {r: 0.0 for r in role_usage}
+    simulated_role_cost = {r: 0.0 for r in role_usage}
 
     tool_results_for_carry = []
     prev_warm_ts = None
@@ -139,6 +151,7 @@ def analyze_session(path, prices=None):
                     for k in FIELDS:
                         role_usage[agent][k] += int(usage.get(k) or 0)
                     role_cost[agent] += _price(usage, model, prices)
+                    simulated_role_cost[agent] += _sim_price(usage, agent, prices)
                 if agent == 'architect':
                     cs = int(row.get('contactSupervisorCalls') or 0)
                     contact_supervisor_calls += cs
@@ -174,6 +187,7 @@ def analyze_session(path, prices=None):
         for k in FIELDS:
             role_usage['root'][k] += int(usage.get(k) or 0)
         role_cost['root'] += _price(usage, model, prices)
+        simulated_role_cost['root'] += _sim_price(usage, 'root', prices)
 
         ts = ev.get('timestamp')
         inp = int(usage.get('input') or 0)
@@ -253,6 +267,7 @@ def analyze_session(path, prices=None):
         'concurrency_review_mentions': concurrency_review_mentions,
         'role_usage': role_usage,
         'role_cost': role_cost,
+        'simulated_role_cost': simulated_role_cost,
     }
 
 
@@ -280,6 +295,11 @@ def evaluate_traces(inputs, prices_path=BENCH / 'prices.json'):
         r: sum(s['role_cost'][r] for s in sessions)
         for r in ('root', 'architect', 'scout', 'worker', 'reviewer')
     }
+    agg['simulated_role_cost'] = {
+        r: sum(s['simulated_role_cost'][r] for s in sessions)
+        for r in ('root', 'architect', 'scout', 'worker', 'reviewer')
+    }
+    agg['simulated_total_cost'] = sum(agg['simulated_role_cost'].values())
     return {'sessions': sessions, 'aggregate': agg}
 
 

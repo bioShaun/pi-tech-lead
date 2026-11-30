@@ -1456,6 +1456,83 @@ PY
         _, bad_probs2, _, _ = children([launch, steer_start, bad_details])
         self.assertIn('conflicting subagent steering', bad_probs2)
 
+    def test_bg_wait_window_elapsed_valid_when_active_runs_complete_and_fault_injected(self):
+        from native_results import collect_bundle
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
+            root = Path(directory)
+            source = root / 'source'
+            source.mkdir()
+            run_id = 'wait-window-run'
+            prefix = f'{run_id}_worker_0'
+            usage = child()['usage']
+            (source / (prefix + '_meta.json')).write_text(json.dumps({
+                'runId': run_id, 'index': 0, 'agent': 'worker', 'model': MODEL, 'exitCode': 0, 'usage': usage,
+            }))
+            (source / (prefix + '_transcript.jsonl')).write_text(json.dumps({
+                'recordType': 'message', 'runId': run_id, 'childIndex': 0, 'agent': 'worker',
+                'message': {'role': 'assistant', 'provider': 'tcuni', 'model': 'gpt-6-luna', 'stopReason': 'stop', 'usage': usage},
+            }) + '\n')
+            session_file = str(source / 'session.jsonl')
+            (source / 'status.json').write_text(json.dumps({
+                'runId': run_id, 'toolCallId': 'call-launch', 'state': 'complete',
+                'processTerminal': {'runId': run_id, 'state': 'observed', 'instances': [{'exitCode': 0, 'signal': None}]},
+                'steps': [{'agent': 'worker', 'status': 'complete', 'exitCode': 0, 'model': MODEL,
+                           'sessionFile': session_file, 'transcriptPath': str(source / (prefix + '_transcript.jsonl'))}],
+            }))
+            five_key_paths = {
+                'inputPath': str(source / (prefix + '_input.md')),
+                'outputPath': str(source / (prefix + '_output.md')),
+                'jsonlPath': str(source / (prefix + '.jsonl')),
+                'transcriptPath': str(source / (prefix + '_transcript.jsonl')),
+                'metadataPath': str(source / (prefix + '_meta.json')),
+            }
+            events = [
+                {'type': 'message_end', 'message': {'role': 'assistant', 'usage': ROOT_USAGE}},
+                {'type': 'tool_execution_end', 'toolCallId': 'call-launch', 'toolName': 'subagent', 'result': {'content': [], 'details': {
+                    'mode': 'single', 'runId': run_id, 'asyncId': run_id, 'asyncDir': str(source), 'results': [],
+                }}},
+                {'type': 'tool_execution_end', 'toolCallId': 'call-wait-1', 'toolName': 'bg_wait', 'result': {'content': [], 'details': {
+                    'mode': 'management', 'results': [],
+                    'wait': {'reason': 'window_elapsed', 'timedOut': True, 'activeRunIds': [run_id], 'activeProviderItems': []},
+                }}},
+                {'type': 'tool_execution_end', 'toolCallId': 'call-wait-2', 'toolName': 'bg_wait', 'result': {'content': [], 'details': {
+                    'mode': 'management', 'results': [],
+                    'completions': [{'runId': run_id, 'state': 'complete', 'success': True, 'mode': 'single',
+                                     'results': [{'index': 0, 'agent': 'worker', 'exitCode': 0, 'model': MODEL, 'usage': usage,
+                                                  'artifactPaths': five_key_paths}]}],
+                }}},
+                {'type': 'message_end', 'message': {'role': 'custom', 'customType': 'subagent-notify', 'details': {
+                    'runs': [{'runId': run_id, 'asyncDir': str(source), 'status': 'completed', 'agent': 'worker', 'sessionValue': session_file}],
+                }}},
+            ]
+            main = root / 'main.jsonl'
+            main.write_text('\n'.join(map(json.dumps, events)) + '\n')
+            main.with_suffix('.meta.json').write_text(json.dumps({'arm': {'mode': 'native', 'rootModel': ROOT_MODEL}}))
+            main.with_suffix('.exit').write_text('0\n')
+            bundle = root / 'bundle'
+            self.assertTrue(collect_bundle(main, source, bundle))
+            self.assertEqual(check(main, bundle=bundle), {'valid': True, 'reasons': []})
+
+            bad_events = deepcopy(events)
+            bad_events[2]['result']['details']['wait']['activeRunIds'].append('unfinished-run')
+            bad_main = root / 'bad.jsonl'
+            bad_main.write_text('\n'.join(map(json.dumps, bad_events)) + '\n')
+            bad_main.with_suffix('.meta.json').write_text(json.dumps({'arm': {'mode': 'native', 'rootModel': ROOT_MODEL}}))
+            bad_main.with_suffix('.exit').write_text('0\n')
+            bad_res = check(bad_main, bundle=bundle)
+            self.assertFalse(bad_res['valid'])
+            self.assertTrue(any('nonterminal/asynchronous subagent result' in r for r in bad_res['reasons']))
+
+            bad_events2 = deepcopy(events)
+            bad_events2[2]['result']['details']['wait']['activeProviderItems'] = ['prov-1']
+            bad_main2 = root / 'bad2.jsonl'
+            bad_main2.write_text('\n'.join(map(json.dumps, bad_events2)) + '\n')
+            bad_main2.with_suffix('.meta.json').write_text(json.dumps({'arm': {'mode': 'native', 'rootModel': ROOT_MODEL}}))
+            bad_main2.with_suffix('.exit').write_text('0\n')
+            bad_res2 = check(bad_main2, bundle=bundle)
+            self.assertFalse(bad_res2['valid'])
+            self.assertTrue(any('nonterminal/asynchronous subagent result' in r for r in bad_res2['reasons']))
+
 
 if __name__ == '__main__':
     unittest.main()

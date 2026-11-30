@@ -37,15 +37,20 @@ bench/campaign.sh pilot-root 2 T1,T2,T3 lite-kimi,lite-gemini --dry-run --parall
 bench/campaign.sh pilot-root 2 T1,T2,T3 lite-kimi,lite-gemini --resume
 ```
 
-Campaign 输出位于 `/project/tmp/ppo-bench/results/<名称>`。提交前会把 `slot audit`、`slot status` 的完整输出和各 task/rep 的随机化 arm 顺序写入 `campaign.log`，stdout 只打印一行预检摘要（heavy.slice 用量、各池运行/排队数）；audit 发现绕过 slot 的重进程时列出这些进程并以退出码 6 拒绝提交（不会终止它们；等待、降低并发或报告冲突，确需继续时设 `BENCH_ALLOW_SLOT_CONFLICT=1`）。顺序种子及并行 lane 数写入 `campaign.json`。`--parallel N` 将交错后的 run 顺序轮询分配到最多 N 个 lane，每个 lane 顺序执行。`--dry-run` 只显示 lane 分配和提交命令。执行前会按 Root 与 child 模型做健康检查；可用 `BENCH_SKIP_HEALTH=1` 跳过。检查失败退出码为 3，runcheck 判定运行无效时退出码为 4，并写入 `STOP` 熔断后续 lane。campaign 的每条 run 最多尝试 `BENCH_MAX_ATTEMPTS` 次（默认 2）：非最后一次失败时 `run.sh` 只追加一行 `RETRY` 并以退出码 5 退出，lane 把该次文件移入 `void/<id>-attempt<N>-<时间>`，等待 `BENCH_RETRY_DELAY` 秒（默认 120）后重试；最后一次仍失败才写 `STOP`。直接调用 `run.sh` 时默认只尝试 1 次，行为不变。`--resume` 归档 STOP，跳过 eval 标记有效的 run；旧 eval 无 `valid` 字段时按 JSONL 重新检查，无效 run 的旧文件会在 lane 执行时移入 `void/` 后重跑。
+Campaign 输出位于 `/project/tmp/ppo-bench/results/<名称>`。提交前会把 `slot audit`、`slot status` 的完整输出和各 task/rep 的随机化 arm 顺序写入 `campaign.log`，stdout 只打印一行预检摘要（heavy.slice 用量、各池运行/排队数）；audit 发现绕过 slot 的重进程时列出这些进程并以退出码 6 拒绝提交（不会终止它们；等待、降低并发或报告冲突，确需继续时设 `BENCH_ALLOW_SLOT_CONFLICT=1`）。顺序种子及并行 lane 数写入 `campaign.json`。`--parallel N` 将交错后的 run 顺序轮询分配到最多 N 个 lane，每个 lane 顺序执行。`--dry-run` 只显示 lane 分配和提交命令。`campaign.sh` 会在启动 lane 前对本次涉及的唯一模型去重执行一次健康检查（失败退出码 3），随后将 `BENCH_SKIP_HEALTH=1` 传给各条 `run.sh` 以避免逐次重复探活；直接单独调用 `run.sh` 时仍按各自模型自检（可用 `BENCH_SKIP_HEALTH=1` 跳过）。runcheck 判定运行无效时退出码为 4，并写入 `STOP` 熔断后续 lane。campaign 的每条 run 最多尝试 `BENCH_MAX_ATTEMPTS` 次（默认 2）：非最后一次失败时 `run.sh` 只追加一行 `RETRY` 并以退出码 5 退出，lane 把该次文件移入 `void/<id>-attempt<N>-<时间>`，等待 `BENCH_RETRY_DELAY` 秒（默认 30）后重试；最后一次仍失败才写 `STOP`。直接调用 `run.sh` 时默认只尝试 1 次，行为不变。`--resume` 归档 STOP，跳过 eval 标记有效的 run；旧 eval 无 `valid` 字段时按 JSONL 重新检查，无效 run 的旧文件会在 lane 执行时移入 `void/` 后重跑。
 
 ## 汇总
 
 ```bash
 python3 bench/summarize.py /project/tmp/ppo-bench/results/<名称>/runs --weight opus --baseline direct --json summary.json
+python3 bench/summarize.py /project/tmp/ppo-bench/results/<名称>/runs --weight stage3 --baseline direct-terra --json summary.stage3.json
 ```
 
-支持多个 runs 目录及 `opus`、`astra`、`sol`、`actual` 权重。缺少评测文件的 run 会列为 `INCOMPLETE`，由 `bench/runcheck.py` 判定无效的 JSONL 会列为 `INVALID` 并从统计中排除。Native 按 pi-subagents 的 `details.results` 按 child 计费，并显示调用数 `delegates` 与 child 数 `children`；若发现嵌套委派，现有摘要无法证明子代的全部按模型成本，故标为无效且总成本为 null，不会按顶层用量报出低估值。原有 lite 专用的 refused/detached/truncated 指标不表示 native 具备相同机制。JSON 摘要的 `attempt_spend` 含当前 runs 目录内有效、无效和未评测的各次运行成本；缺少定价或用量时总额为 null，归档到 `void/` 的重试不计入，跨尝试完整花费需另行核算。Native 路由会预检常用 worker/scout/oracle/reviewer 模型；其他动态角色以实际结果模型定价，未知模型将中止可信总额。历史初筛 arm `lite-kimi*`（`kimi-coding/kimi-for-coding`）与 `lite-mimo-strict*`（`tcuni-ds/xiaomi/mimo-v2.6-flash`）故意不在 `prices.json` 收录单价（当时初筛按 `--weight opus` 对齐比较，仓库内无权威实价），用 `--weight actual` 时其费用为 `null` 而非估算值。健康检查与 runcheck 不触发额外汇总；`BENCH_DRY_RUN=1` 会打印健康检查命令但不执行。
+支持多个 runs 目录、`opus`、`astra`、`sol`、`sonnet`、`actual` 单价权重，以及按角色分档的生产模拟权重（`roleWeights`，定义于 `prices.json`）：
+- `stage3`：`native` 模式下 `root`/`worker`/`scout`/`explorer`/`validator`/`planner-validator` 按 Sonnet 档（`$2/$10/$0.20/$2.50`），`architect`/`reviewer`/`oracle` 按 Opus 档（`$5/$25/$0.50/$6.25`）；`direct`/`lite` 对照的 `root` 按 Opus 档。JSON 输出仍同时保留 `actual_total_cost` 与 `actual_attempt_spend_total` 作为测试实付对照。
+- `opus-root`：`root` 与 `architect`/`reviewer`/`oracle` 按 Opus 档，其余子代理按 Sonnet 档（用于对比贵 Root 开销）。
+
+缺少评测文件的 run 会列为 `INCOMPLETE`，由 `bench/runcheck.py` 判定无效的 JSONL 会列为 `INVALID` 并从统计中排除。Native 按 pi-subagents 的 `details.results` 按 child 计费，并显示调用数 `delegates` 与 child 数 `children`；在角色分档模式下，未知模型或未在 `roleWeights` 映射的动态子代理角色都会触发 fail-closed 报错并使总价为 `null`；若发现嵌套委派，现有摘要无法证明子代的全部按模型成本，故标为无效且总成本为 null，不会按顶层用量报出低估值。原有 lite 专用的 refused/detached/truncated 指标不表示 native 具备相同机制。JSON 摘要的 `attempt_spend` 含当前 runs 目录内有效、无效和未评测的各次运行成本；缺少定价或用量时总额为 null，归档到 `void/` 的重试不计入，跨尝试完整花费需另行核算。Native 路由会预检常用 worker/scout/oracle/reviewer 模型；其他动态角色以实际结果模型定价，未知模型将中止可信总额。历史初筛 arm `lite-kimi*`（`kimi-coding/kimi-for-coding`）与 `lite-mimo-strict*`（`tcuni-ds/xiaomi/mimo-v2.6-flash`）故意不在 `prices.json` 收录单价（当时初筛按 `--weight opus` 对齐比较，仓库内无权威实价），用 `--weight actual` 时其费用为 `null` 而非估算值。健康检查与 runcheck 不触发额外汇总；`BENCH_DRY_RUN=1` 会打印健康检查命令但不执行。
 
 Native runner 在计费检查前将主 JSONL 声明的 child metadata 和完整 transcript 复制、校验到 `runs/<id>.native-evidence/`，记录主 JSONL 和子产物的 SHA-256、runId/index 与原始来源。采集失败写 `runs/<id>.native-collection.log` 并停止运行。detached 的累计中间用量仅在同一 run 的终态产物通过验证后由终态替换；不同 run 即使同 session 也分别结算。离线归档重算可指定 `python3 bench/summarize.py <runs> --weight actual --bundle <frozen-bundle> --json <new-output.json>`；`runcheck.py <run.jsonl> --bundle <frozen-bundle>` 核验其计费证据。旧 eval 标记无效的运行仍列为 INVALID，费用只进入 attempt_spend，不追认统计样本；离线结果写到新文件。
 
@@ -96,9 +101,10 @@ T1–T3 × 2 次，成本按 opus 价，参照 2026-09-24 的 sol lite（轮数 
 
 ### 测试模型配置文件（`bench/models.test.json` + `bench/model_config.py`）
 
-- `bench/models.test.json` 集中管理测试用的 Root 与子代理角色映射（不含密钥与本机绝对路径，工具插件路径用 `$PLUGIN_DIR` 占位），统一采用 **`tcuni/gpt-6.1-terra`（测试贵模型）** 与 **`tcuni/gpt-6-luna`（测试便宜模型）**，提供 4 个 profile：
+- `bench/models.test.json` 集中管理测试用的 Root 与子代理角色映射（不含密钥与本机绝对路径，工具插件路径用 `$PLUGIN_DIR` 占位），统一采用 **`tcuni/gpt-6.1-terra`（测试贵模型）** 与 **`tcuni/gpt-6-luna`（测试便宜模型）**，提供 5 个 profile：
   - `stage3-probe-fast`（默认）：`luna` Root + `terra` `architect`/`reviewer`/`oracle` + `luna` `worker`/`scout`（阶段三主测档：便宜编排 + 贵模型规划/审查 + 便宜执行）。
-  - `stage3-standard`：`terra` Root + `terra` `architect`/`reviewer`/`oracle` + `luna` `worker`/`scout`（贵模型 Root 对照）。
+  - `stage3-standard`：`terra:high` Root + `terra:high` `architect`/`reviewer`/`oracle` + `luna` `worker`/`scout`（贵模型高思考 Root 对照；实测较 `luna` Root 稳定）。
+  - `stage3-standard-medium`：`terra:medium` Root + `terra:high` `architect`/`reviewer`/`oracle` + `luna` `worker`/`scout`（中等思考 Root 降耗时对照）。
   - `stage3-all-cheap`：Root 与全子代理统一使用 `luna`（消融对照，用于评估 `terra` 规划/审查带来的净收益）。
   - `lite-regression`：`terra` Root + `luna` `worker`/`scout`/`planner-validator` + `terra` `reviewer`（Lite 双轨对比基线）。
 - 常用命令（始终使用仓库外 `/project/tmp/...` 作为临时目录，不修改 `~/.pi/agent/settings.json`）：
@@ -124,8 +130,8 @@ python3 -B bench/model_config.py materialize --profile stage3-probe-fast --out-d
    - `P1`（局部直做）、`P2`（免规划委派 `worker`）、`P3`（`architect` 契约升级）、`P4a`/`P4b`（CLEAR/UNCLEAR 访谈纪律）、`P5a`/`P5b`（审方案偏批准放行 vs 阻塞拦截）、`P6`（执行摩擦交回与公共签名保护）、`P7`（跨 `handoff` 续用）、`P8`（>40 KiB 大 diff 审查分流）。
 3. **L2 端到端阶段三代表题（`S1`–`S2`）**：
    - `S1`（症状驱动跨模块排查修复）与 `S2`（高风险跨模块脱敏分级与 fail-closed 校验），可与 `G1`/`G2`/`T1` 组合在里程碑运行。
-4. **`campaign.sh` 套件简写与本地执行**：`bench/campaign.sh` 支持 `@<suite-name>`（定义于 `bench/suites.json`）；在未安装集群 `slot` 调度器的单机环境可追加 `--local` 在本地运行各 lane，例如：
+4. **`campaign.sh` 套件简写与本地执行**：`bench/campaign.sh` 支持 `@<suite-name>`（定义于 `bench/suites.json`，含快速冒烟 `@l1-fast`：`P1,P5a,P5b`）；在未安装集群 `slot` 调度器的单机环境可追加 `--local` 在本地运行各 lane（稳定 `terra` Root 建议可用 `--parallel 2`），例如：
    ```bash
-   bench/campaign.sh probe-check 1 @l1-core stage3-probe-fast --local --parallel 1
+   bench/campaign.sh probe-fast 1 @l1-fast stage3-standard,stage3-standard-medium --local --parallel 2
    ```
    当前版本实测基准记录见 [docs/stage3-baseline-2026-11-29.md](../docs/stage3-baseline-2026-11-29.md)。
