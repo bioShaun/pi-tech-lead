@@ -23,6 +23,8 @@
 
 2026-11-27 增量取证（#54 到期复核）：对 4 行到期暂定机制重跑 `scan2.py`（原样复制、仅改输出名，保证与 2026-11-16 同脚本可比）并补 phase 拆分，覆盖 `~/.pi/agent/sessions` 3,217 个 jsonl / 978 个根会话，新窗口（`2026-11-16T03:23:52Z` 之后）130 个根会话、其中 native 127 个。数字与逐行结论写在各行「证据指针」；原始证据与脚本含客户路径，留在本机 `/home/tcuni-claw/pi/s0-evidence-20261127/`（`summary.md`、`findings-baseline.txt`、`findings-incr.txt`），不公开。
 
+2026-12-01（#63–#65）：建议保留现行 Native 验收与独立审查规则。[S2 逐轮诊断](../.scratch/stage3-orchestration-polish/issues/63-s2-root-turn-diagnosis.md)定位了等待期间的查询和施工期间的重复检查。[S3n 生产配对结果](stage3-s3n-paired-results-2026-12-01.md)中，两次完整 Native 均未出现这两种触发条件，首轮还出现了一次应独立审查的改动由 Root 直接完成的流程偏离。两项精简候选的收益均待证。
+
 | 机制 | 提交/PR | 来源 issue | §0 回答类型 | 证据指针 | 建议处置 | 最终处置 |
 |---|---|---|---|---|---|---|
 | per-call `timeoutSeconds` | 0ea2671 / #32；d1ee6b3 / #33 | #35 | 无 | issue #35；`docs/adr/0008-default-execution-wall-clock-ten-minutes.md:4`；`CONTEXT.md:42-43`。ADR 0008:4 写「heavy-worker envelope not revived」并加注允许单次 `timeoutSeconds`；最长 24h 的单次时限是否等于复活 envelope，待用户裁定 | 暂定-待证 | 保留（用户 2026-11-16）；ADR 0008:4 已写明只覆盖单次 `timeoutMs`，token 与取消限制不变，不算复活 envelope |
