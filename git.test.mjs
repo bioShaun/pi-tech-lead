@@ -457,6 +457,29 @@ try {
 	assert.equal(g("diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", "HEAD"),
 		"A\tall.txt\nD\tscope/new.txt\nM\tunrelated.txt\n");
 	assert.equal(g("status", "--porcelain"), "");
+
+	// Git 1.8.3.1 rejects --no-relative; keep the rest of the scoped commit on real Git.
+	let oldGitStagedDiffs = 0;
+	const oldGitRun = async (args, cwd) => {
+		if (args[0] === "--version") return { stdout: "git version 1.8.3.1\n", code: 0 };
+		const separator = args.indexOf("--");
+		const options = separator === -1 ? args : args.slice(0, separator);
+		if (options.includes("diff") && options.includes("--cached")) {
+			oldGitStagedDiffs++;
+			if (options.includes("--no-relative")) {
+				return { stdout: "", stderr: "injected old Git rejection of --no-relative", code: 129 };
+			}
+		}
+		return run(args, cwd);
+	};
+	write(acceptedPath, "old Git accepted edit\n");
+	g("add", "--", acceptedPath);
+	write(unrelatedPath, "unrelated working-tree edit\n");
+	const oldGitCommit = await gitCommit(oldGitRun, join(dir, "scope"), "accept on old Git", ["accepted.txt"]);
+	assert.equal(oldGitCommit.ok, true, oldGitCommit.text);
+	assert.equal(oldGitStagedDiffs, 2);
+	assert.equal(g("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"), `${acceptedPath}\n`);
+	assert.equal(g("status", "--porcelain"), " M unrelated.txt\n");
 } finally {
 	rmSync(dir, { recursive: true, force: true });
 }

@@ -662,8 +662,9 @@ export async function gitCommit(run: GitRunner, cwd: string, message: string, pa
 	if (paths?.length) {
 		// Have Git match the pathspecs from cwd. List both sides of any rename separately,
 		// and quote path bytes losslessly when comparing stdout as strings.
-		const stagedDiff = ["-c", "core.quotePath=true", "diff", "--cached", "--name-only", "--no-renames",
-			"--no-relative", "--ignore-submodules=none", ...DIFF_SAFE, "--"];
+		// Override diff.relative via config because older Git rejects --no-relative.
+		const stagedDiff = ["-c", "core.quotePath=true", "-c", "diff.relative=false", "diff", "--cached", "--name-only", "--no-renames",
+			"--ignore-submodules=none", ...DIFF_SAFE, "--"];
 		const staged = await git(run, stagedDiff, cwd);
 		const inScope = staged.code === 0 ? await git(run, [...stagedDiff, ...paths], cwd) : staged;
 		if (inScope.code !== 0) {
