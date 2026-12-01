@@ -114,6 +114,24 @@
         "oracle": {"model": "tcuni-claude/claude-opus-5-5", "thinking": "high"}
       }
     },
+    "single-worker-claude": {
+      "description": "Native Sonnet 5.5 Root and worker with other builtins disabled and no planner-only plugin",
+      "mode": "native",
+      "loadPlugin": false,
+      "root": {
+        "model": "tcuni-claude/claude-sonnet-5-5",
+        "thinking": "medium"
+      },
+      "defaultModel": "tcuni-claude/claude-sonnet-5-5",
+      "roles": {
+        "worker": {"model": "tcuni-claude/claude-sonnet-5-5", "thinking": "medium"}
+      },
+      "disabledAgents": [
+        "claude-code", "claude-code-writer", "codex-exec", "codex-exec-writer",
+        "cursor-agent", "cursor-agent-writer", "delegate", "evidence-auditor",
+        "oracle", "researcher", "reviewer", "scout"
+      ]
+    },
     "lite-regression": {
       "description": "Lite parity baseline: terra Root + luna worker/scout/planner-validator + terra reviewer",
       "mode": "lite",

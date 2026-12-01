@@ -1,0 +1,1 @@
+{"name": "native-single-worker-claude", "mode": "native", "loadPlugin": false, "modelProfile": "single-worker-claude", "rootModel": "tcuni-claude/claude-sonnet-5-5", "rootThinking": "medium", "pluginRef": "", "promptPrefix": "实现与测试只委派给 worker 子代理（可按需多次顺序委派），不要使用其他子代理角色；你负责拆分、检查 git diff 与测试结果。"}

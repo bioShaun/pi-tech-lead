@@ -156,6 +156,15 @@ def validate_config(cfg, prices, profile_name=None, check_pi=False):
             errors.append(f'profiles.{name}.defaultModel {default_model} is not registered in pi --list-models')
 
         merged_roles = _merged_roles(cfg, profile)
+        if 'disabledAgents' in profile:
+            disabled = profile['disabledAgents']
+            field = f'profiles.{name}.disabledAgents'
+            if (not isinstance(disabled, list)
+                    or any(not isinstance(agent, str) or not agent.strip() for agent in disabled)
+                    or len(set(disabled)) != len(disabled)):
+                errors.append(f'{field} must be a list of unique non-empty strings')
+            elif overlap := sorted(set(disabled) & merged_roles.keys()):
+                errors.append(f'{field} overlaps configured roles: {", ".join(overlap)}')
         if mode == 'native' and profile.get('loadPlugin') and 'architect' not in merged_roles:
             errors.append(f'profiles.{name} (native+plugin) must define architect role')
         if mode == 'lite' and 'planner-validator' not in merged_roles:
@@ -250,10 +259,14 @@ def materialize_profile(
         'defaultModel': root_model_id,
         'defaultThinkingLevel': profile['root']['thinking'],
         'skills': ['!*'],
-        'packages': [str(plugin_resolved)],
-        'subagents': {
-            'defaultModel': profile['defaultModel'],
-            'agentOverrides': expanded_roles,
+    }
+    if profile['loadPlugin']:
+        settings['packages'] = [str(plugin_resolved)]
+    settings['subagents'] = {
+        'defaultModel': profile['defaultModel'],
+        'agentOverrides': {
+            **expanded_roles,
+            **{name: {'disabled': True} for name in profile.get('disabledAgents', [])},
         },
     }
     settings_file = out_resolved / 'settings.json'
