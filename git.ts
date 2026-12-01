@@ -659,6 +659,22 @@ export async function gitCommit(run: GitRunner, cwd: string, message: string, pa
 		return { ok: false, text: "git_commit refused: paths must be non-empty and must not start with '-'" };
 	}
 	if (!(await isWorkTree(run, cwd))) return { ok: false, text: notWorkTree(cwd) };
+	if (paths?.length) {
+		// Have Git match the pathspecs from cwd. List both sides of any rename separately,
+		// and quote path bytes losslessly when comparing stdout as strings.
+		const stagedDiff = ["-c", "core.quotePath=true", "diff", "--cached", "--name-only", "--no-renames",
+			"--no-relative", "--ignore-submodules=none", ...DIFF_SAFE, "--"];
+		const staged = await git(run, stagedDiff, cwd);
+		const inScope = staged.code === 0 ? await git(run, [...stagedDiff, ...paths], cwd) : staged;
+		if (inScope.code !== 0) {
+			return { ok: false, text: `git_commit refused: cannot verify staged changes: ${(inScope.stderr || inScope.stdout).trim()}` };
+		}
+		const selected = new Set(inScope.stdout.split("\n"));
+		const outside = staged.stdout.split("\n").filter((path) => !selected.has(path));
+		if (outside.length) {
+			return { ok: false, text: clip(`git_commit refused: staged changes outside the requested paths: ${outside.join(", ")}`, 3_000) };
+		}
+	}
 	const add = await git(run, paths?.length ? ["add", "--", ...paths] : ["add", "-A"], cwd);
 	if (add.code !== 0) return { ok: false, text: `git add failed: ${(add.stderr || add.stdout).trim()}` };
 	const commit = await git(run, ["commit", "-m", message], cwd);

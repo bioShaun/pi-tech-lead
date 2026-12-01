@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { MAX_FINGERPRINT_PATHS, auditArgv, captureBase, classifyChangedPaths, gitCommit, parseStatusZ, runGitAudit, summarizeWork } from "./git.ts";
 import { noGit, tempDir } from "./test-helpers.mjs";
@@ -381,6 +381,82 @@ try {
 	assert.match(committedByChild, /README\.md \|/);
 	assert.match(committedByChild, /changed again; their diff includes the earlier edits: README\.md/);
 	assert.doesNotMatch(committedByChild, /Unchanged by the child/);
+
+	// gitCommit refuses out-of-scope staged changes before touching the index.
+	const acceptedPath = "scope/accepted.txt";
+	const unrelatedPath = "unrelated.txt";
+	const deletedPath = "scope/deleted.txt";
+	const oldPath = "scope/old.txt";
+	const newPath = "scope/new.txt";
+	const fixturePaths = [acceptedPath, unrelatedPath, deletedPath, oldPath, newPath];
+	const write = (path, contents) => writeFileSync(join(dir, path), contents);
+	mkdirSync(join(dir, "scope"));
+	for (const path of fixturePaths.slice(0, -1)) write(path, `${path} base\n`);
+	g("add", "--", "scope", unrelatedPath);
+	g("commit", "-qm", "gitCommit scope fixture");
+	const snapshot = () => ({
+		head: g("rev-parse", "HEAD"),
+		index: readFileSync(join(dir, ".git", "index")),
+		workTree: fixturePaths.map((path) => existsSync(join(dir, path)) ? readFileSync(join(dir, path)) : null),
+	});
+	const expectRefusal = async (paths, reason, cwd = dir, runner = run) => {
+		const before = snapshot();
+		const result = await gitCommit(runner, cwd, "refuse scope", paths);
+		assert.equal(result.ok, false, result.text);
+		assert.match(result.text, reason);
+		assert.deepEqual(snapshot(), before, "refusal preserves HEAD, index bytes and work-tree contents");
+	};
+	write(unrelatedPath, "staged user edit\n");
+	g("add", "--", unrelatedPath);
+	write(acceptedPath, "accepted edit\n");
+	await expectRefusal([acceptedPath], /staged changes outside the requested paths: unrelated\.txt/);
+	write(unrelatedPath, "staged user edit\nunstaged user edit\n");
+	g("config", "diff.relative", "true");
+	await expectRefusal(["accepted.txt"], /staged changes outside the requested paths: unrelated\.txt/, join(dir, "scope"));
+	g("config", "--unset", "diff.relative");
+
+	// A failure in either staged diff refuses the commit before add or commit runs.
+	for (const failAt of [1, 2]) {
+		let inspections = 0;
+		const failingRun = async (args, cwd) => {
+			const command = args[args.indexOf("core.fsmonitor=false") + 1];
+			assert.notEqual(command, "add");
+			assert.notEqual(command, "commit");
+			if (args.includes("--cached") && ++inspections === failAt) {
+				return { stdout: "", stderr: "injected staged diff failure", code: 128 };
+			}
+			return run(args, cwd);
+		};
+		await expectRefusal([acceptedPath], /cannot verify staged changes.*injected staged diff failure/, dir, failingRun);
+		assert.equal(inspections, failAt);
+	}
+
+	g("restore", "--staged", "--", unrelatedPath);
+	g("add", "--", acceptedPath);
+	write(acceptedPath, "accepted edit\nunstaged accepted edit\n");
+	g("rm", "-q", "--", deletedPath);
+	await expectRefusal([acceptedPath], /staged changes outside the requested paths: scope\/deleted\.txt/);
+	g("mv", "--", oldPath, newPath);
+	// Git recognizes the rename, but either endpoint by itself leaves the other out of scope.
+	assert.match(g("diff", "--cached", "--name-status", "-M"), /R100\tscope\/old\.txt\tscope\/new\.txt/);
+	await expectRefusal(["scope", `:(exclude)${oldPath}`], /staged changes outside the requested paths: scope\/old\.txt/);
+	await expectRefusal(["scope", `:(exclude)${newPath}`], /staged changes outside the requested paths: scope\/new\.txt/);
+	const scoped = await gitCommit(run, join(dir, "scope"), "accept scope", [":(glob)*.txt"]);
+	assert.equal(scoped.ok, true, scoped.text);
+	assert.deepEqual(g("diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "HEAD").trim().split("\n").sort(),
+		[acceptedPath, deletedPath, oldPath, newPath].sort());
+	assert.equal(g("show", `HEAD:${acceptedPath}`), "accepted edit\nunstaged accepted edit\n");
+	assert.equal(g("status", "--porcelain"), " M unrelated.txt\n");
+
+	// Omitted paths retain add -A, including from a subdirectory.
+	g("add", "--", unrelatedPath);
+	write("all.txt", "untracked edit\n");
+	rmSync(join(dir, newPath));
+	const all = await gitCommit(run, join(dir, "scope"), "accept all");
+	assert.equal(all.ok, true, all.text);
+	assert.equal(g("diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", "HEAD"),
+		"A\tall.txt\nD\tscope/new.txt\nM\tunrelated.txt\n");
+	assert.equal(g("status", "--porcelain"), "");
 } finally {
 	rmSync(dir, { recursive: true, force: true });
 }
