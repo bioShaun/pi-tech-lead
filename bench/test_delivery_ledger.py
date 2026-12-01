@@ -252,15 +252,49 @@ class DeliveryLedgerTest(unittest.TestCase):
     def test_native_receipt_deduplication_and_conflict(self):  # F7
         self.native_attempt(self.archive(), start=EARLY)
         self.native_attempt(tokens=900000)
-        ledger, _ = self.ledger()
+        ledger, _ = self.ledger(weight='opus-root')
         self.assertEqual(len(ledger['duplicates']['child_receipts']), 1)
+        self.assertEqual(ledger['duplicates']['conflicts'], [])
         self.assertAlmostEqual(self.delivery(ledger)['cost']['actual']['amount'], 4)
+        self.assertAlmostEqual(self.delivery(ledger)['cost']['simulated']['amount'], 9.7)
         shutil.rmtree(self.runs/f'{RID}.native-evidence')
         self.native_attempt(tokens=900000, child_tokens=(200000,))
         ledger, _ = self.ledger()
         self.assertIsNone(self.delivery(ledger)['cost']['actual']['amount'])
         self.assertIsNone(ledger['campaign_totals']['cost']['actual']['amount'])
         self.assertTrue(ledger['duplicates']['conflicts'])
+
+    def test_conflicting_native_receipt_is_excluded_from_lower_bounds(self):  # F7
+        for first, second in ((200000, 100000), (100000, 200000)):
+            with self.subTest(first=first, second=second):
+                shutil.rmtree(self.campaign)
+                self.runs.mkdir(parents=True)
+                self.native_attempt(self.archive(), start=EARLY, child_tokens=(first, 50000))
+                self.native_attempt(tokens=900000, child_tokens=(second, 50000))
+                self.attempt(rid='S3n-A-2', tokens=500000)
+                ledger, _ = self.ledger(weight='opus-root')
+                archived, current, _ = ledger['attempts']
+                key = ['run-index', 'shared', 0]
+                issue = f'native accounting: conflicting child receipt {key}'
+                self.assertEqual(ledger['duplicates']['conflicts'], [dict(
+                    reason='conflicting child receipt', key=key, attempt_id=archived['attempt_id'],
+                    conflicting_attempts=[current['attempt_id']])])
+                for attempt in (archived, current):
+                    self.assertIn(issue, attempt['unpriced_items'])
+                totals = ledger['campaign_totals']
+                self.assertEqual(totals['accepted'], 2)
+                for basis, expected in (('actual', (2.1, 1.8, 3.9, 4.9)),
+                                        ('simulated', (5.1, 4.5, 9.6, 12.1))):
+                    rows = (archived, current, self.delivery(ledger), totals)
+                    for row, lower in zip(rows, expected):
+                        cost = row['cost'][basis]
+                        self.assertIsNone(cost['amount'])
+                        self.assertIn(issue, cost['unknown_items'])
+                        self.assertAlmostEqual(cost['known_lower_bound'], lower)
+                    unit = totals['cost_per_accepted'][basis]
+                    self.assertIsNone(unit['value'])
+                    self.assertEqual(unit['reason'], 'spend incomplete')
+                    self.assertAlmostEqual(unit['known_lower_bound'], expected[-1] / 2)
 
     def test_partial_root_usage(self):  # F8
         self.attempt(events=[root(1000000), root(None)])

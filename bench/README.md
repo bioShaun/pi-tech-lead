@@ -61,7 +61,7 @@ python3 -B bench/summarize.py --campaign /project/tmp/ppo-bench/results/<名称>
 python3 -B bench/test_delivery_ledger.py
 ```
 
-- `delivery_ledger` 只读 `runs/` 和 `void/` 中的现有产物。质量和行为比较仍使用当前 `runs/`。账本按 task、arm、rep 汇总所有尝试，以包含 Root assistant 消息的 JSONL 的 SHA-256 去重，再按 Native 收据的 runId/index 或 session 去重。收据冲突会使费用不完整。只有空重试归档与唯一一条明确的运行前失败记录匹配时才确认费用为零。证据不足时显示 `execution unproven`。空续跑占位目录单独列出。
+- `delivery_ledger` 只读 `runs/` 和 `void/` 中的现有产物。质量和行为比较仍使用当前 `runs/`。账本按 task、arm、rep 汇总所有尝试，以包含 Root assistant 消息的 JSONL 的 SHA-256 去重，再按 Native 收据的 runId/index 或 session 去重。一致的收据只计费一次。跨尝试的同一收据身份若模型或用量不一致，所有相关尝试均记录冲突且 `amount` 为 `null`，该身份的费用从 `actual` 和 `simulated` 的已知下界中剔除，其他收据和 Root 已知费用照计。只有空重试归档与唯一一条明确的运行前失败记录匹配时才确认费用为零。证据不足时显示 `execution unproven`。空续跑占位目录单独列出。
 - `actual` 按执行模型在 `prices.json` 中的价格计算。其他 `--weight` 会另外显示 `simulated`，沿用原有换算规则。费用不完整时只报告已知下界和未知项，已验收数为零时单位成本为 `NA`。缺失 bundle 时，可识别的同步 `details.results` 收据所直接记录的模型和用量可以计入下界。无法验证子代理完整性时标记 `native accounting` 未知项。子代理用量须有结构化记录。健康预检、单次健康检查、离线 RPC 探测和评测测试均在 `unmetered` 中列出。
 - `pi_wall_seconds_sum` 汇总各次 Pi 进程的墙钟。`span_seconds` 从首次运行开始到末次 Pi 结束，含重试等待、后续准备和 resume 间的人工停机，不含首次开始前排队及末次评测。缺失墙钟时单列已知下界与未知尝试数。并发子代理的累计运行时长单列为 `child_runtime_seconds_sum`。续跑目录的时间戳来自脚本生成时刻。`resume_archives` 统计非空续跑归档，是人工介入次数的下界代理指标。无可归档内容的续跑、手工修改、排查 STOP 用时和首次开始前的等待均未记录。`stop_archives` 记录 `STOP.*` 文件数。
 - 计划取最后一份 `campaign.json.order`，并与观测到的交付取并集。没有有效计划时，以观测交付为计划。无法解析的标识以 `?|<rid>` 保留，在显式计划模式下归为未计划交付。两类交付的费用和验收数均进入全量单位成本。`not_started` 表示没有归档尝试，也可能只留下了 `STOP`。

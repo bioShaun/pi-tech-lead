@@ -208,7 +208,7 @@ def _integer_run_field(record, field):
     return value if type(value) is int else None
 
 
-def _attempt_cost(record, unproven, receipts, simulated):
+def _attempt_cost(record, unproven, receipts, receipt_conflicts, simulated):
     costs = {}
     for basis, prefix, total in (('actual', 'actual', 'actual_total_cost'), ('simulated', 'sim', 'total_cost')):
         if basis == 'simulated' and not simulated:
@@ -223,7 +223,7 @@ def _attempt_cost(record, unproven, receipts, simulated):
                 items = [item for item in items if not item.startswith('role unpriced:')]
             lower = record[prefix + '_root_known_cost'] + sum(
                 c[prefix + '_cost'] for c in receipts if c[prefix + '_cost'] is not None)
-            costs[basis] = _cost(lower, items)
+            costs[basis] = _cost(lower, items + receipt_conflicts)
     return costs
 
 
@@ -295,6 +295,7 @@ def build_ledger(attempt_records, ignored, conflicts, campaign_meta, weight, nam
     conflicts = list(conflicts)
     by_delivery = defaultdict(list)
     transcript_owner, receipts_by_key = {}, defaultdict(list)
+    attempt_cost_inputs = []
     for source in attempt_records:
         record = source.get('record', {})
         attempt_id = source['attempt_id']
@@ -332,28 +333,33 @@ def build_ledger(attempt_records, ignored, conflicts, campaign_meta, weight, nam
                     group.append((attempt, child))
                 else:
                     receipts.append(child)
-        attempt['cost'] = _attempt_cost({} if duplicate_of else record, source['unproven'], receipts, simulated)
-        attempt['unpriced_items'] = list(dict.fromkeys(
-            item for cost in attempt['cost'].values() if cost is not None for item in cost['unknown_items']))
-        attempt['roles'] = [c['agent'] for c in receipts]
-        durations = [c['duration_ms'] for c in receipts]
-        unaccounted_child = record.get('delegates', 0) and not record['child_receipts']
-        attempt['child_runtime_seconds'] = (None if ran_pi is None or None in durations or unaccounted_child
-                                            else sum(durations) / 1000)
+        attempt_cost_inputs.append((attempt, record, source['unproven'], receipts))
 
+    conflicting_keys = set()
+    receipt_conflicts = defaultdict(list)
     for key, group in receipts_by_key.items():
         first_attempt, first = group[0]
         disagreements = [attempt['attempt_id'] for attempt, child in group[1:]
                          if (child['model'], child['usage']) != (first['model'], first['usage'])]
         if disagreements:
+            conflicting_keys.add(key)
             conflicts.append(dict(reason='conflicting child receipt', key=list(key),
                                   attempt_id=first_attempt['attempt_id'], conflicting_attempts=disagreements))
             issue = f'native accounting: conflicting child receipt {list(key)}'
             for attempt, _ in group:
-                attempt['unpriced_items'].append(issue)
-                for basis, cost in attempt['cost'].items():
-                    if cost is not None:
-                        attempt['cost'][basis] = _cost(cost['known_lower_bound'], cost['unknown_items'] + [issue])
+                receipt_conflicts[attempt['attempt_id']].append(issue)
+
+    for attempt, record, unproven, receipts in attempt_cost_inputs:
+        priced_receipts = [child for child in receipts if tuple(child['key'] or ()) not in conflicting_keys]
+        attempt['cost'] = _attempt_cost({} if attempt['duplicate_of'] else record, unproven, priced_receipts,
+                                        receipt_conflicts[attempt['attempt_id']], simulated)
+        attempt['unpriced_items'] = list(dict.fromkeys(
+            item for cost in attempt['cost'].values() if cost is not None for item in cost['unknown_items']))
+        attempt['roles'] = [c['agent'] for c in receipts]
+        durations = [c['duration_ms'] for c in receipts]
+        unaccounted_child = record.get('delegates', 0) and not record['child_receipts']
+        attempt['child_runtime_seconds'] = (None if attempt['ran_pi'] is None or None in durations or unaccounted_child
+                                            else sum(durations) / 1000)
 
     deliveries = [_delivery(did, identity, observed or did in planned, by_delivery[did], simulated)
                   for did, identity in sorted(identities.items())]
