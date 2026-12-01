@@ -317,8 +317,74 @@ def _bundle(main, events, bundle):
     return rows
 
 
+def _child_identity(run_id, child, actual_index, event_number, index):
+    if run_id or child.get('runId'):
+        return ('run-index', run_id or child['runId'], actual_index)
+    if child.get('sessionFile'):
+        return ('session', child['sessionFile'])
+    return ('event-index', event_number, index)
+
+
+def inline_receipt_keys(events):
+    """Identify completed synchronous receipts that can support a usage lower bound."""
+    keys = set()
+    for event_number, event in enumerate(events):
+        if event.get('type') != 'tool_execution_end' or event.get('toolName') != 'subagent':
+            continue
+        details = (event.get('result') or {}).get('details')
+        if not isinstance(details, dict) or details.get('asyncId') or details.get('background'):
+            continue
+        rows = details.get('results')
+        if not isinstance(rows, list):
+            continue
+        for index, child in enumerate(rows):
+            if not isinstance(child, dict) or child.get('exitCode') != 0 or any(
+                    child.get(flag) for flag in ('error', 'interrupted', 'detached', 'timedOut', 'stopped')):
+                continue
+            run_id, child_run_id = details.get('runId'), child.get('runId')
+            if run_id and child_run_id and run_id != child_run_id:
+                continue
+            key = _child_identity(run_id, child, child.get('index', index), event_number, index)
+            if ((key[0] == 'run-index' and _run_id(key[1]) and type(key[2]) is int and key[2] >= 0)
+                    or (key[0] == 'session' and isinstance(key[1], str) and key[1].strip())):
+                keys.add(key)
+    return keys
+
+
+def child_durations(events):
+    durations = {}
+    for event_number, event in enumerate(events):
+        if event.get('type') != 'tool_execution_end' or event.get('toolName') not in TOOLS:
+            continue
+        details = (event.get('result') or {}).get('details')
+        if not isinstance(details, dict):
+            continue
+        groups = [(details.get('runId'), details.get('results'))]
+        groups.extend((row.get('runId'), row.get('results'))
+                      for row in details.get('completions') or [] if isinstance(row, dict))
+        for run_id, rows in groups:
+            if not isinstance(rows, list):
+                continue
+            for index, child in enumerate(rows):
+                if not isinstance(child, dict):
+                    continue
+                for progress in (child.get('progressSummary'), child.get('progress')):
+                    duration = progress.get('durationMs') if isinstance(progress, dict) else None
+                    if (isinstance(duration, (int, float)) and not isinstance(duration, bool)
+                            and math.isfinite(duration) and duration >= 0):
+                        key = _child_identity(run_id, child, child.get('index', index), event_number, index)
+                        durations[key] = max(durations.get(key, 0), int(duration))
+                        break
+    return durations
+
+
 def children(events, *, main=None, bundle=None):
     """Return (unique children, problems, launches, rejected duplicates)."""
+    keyed, problems, launches, rejected = children_with_keys(events, main=main, bundle=bundle)
+    return [child for _, child in keyed], problems, launches, rejected
+
+
+def children_with_keys(events, *, main=None, bundle=None):
     found = {}
     problems = []
     launches = 0
@@ -432,9 +498,7 @@ def children(events, *, main=None, bundle=None):
                     if child.get('exitCode') == 0 and not child.get('detached') and any(child.get(k) != terminal.get(k) for k in ('model', 'usage', 'exitCode')):
                         problems.append('conflicting duplicate child result')
                     child = terminal
-                identity = (("run-index", run_id or child.get('runId'), actual_index) if (run_id or child.get('runId')) else
-                            ("session", child["sessionFile"]) if child.get("sessionFile") else
-                            ("event-index", event_number, index))
+                identity = _child_identity(run_id, child, actual_index, event_number, index)
                 if identity in found:
                     if found[identity] != child:
                         problems.append("conflicting duplicate child result")
@@ -469,7 +533,7 @@ def children(events, *, main=None, bundle=None):
         key = ('run-index', run_id, 0)
         if key not in found and (run_id, 0) in terminals:
             found[key] = terminals[(run_id, 0)]
-    return list(found.values()), sorted(set(problems)), launches, rejected_duplicates
+    return list(found.items()), sorted(set(problems)), launches, rejected_duplicates
 
 
 if __name__ == '__main__':

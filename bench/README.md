@@ -54,6 +54,19 @@ python3 bench/summarize.py /project/tmp/ppo-bench/results/<名称>/runs --weight
 
 Native runner 在计费检查前将主 JSONL 声明的 child metadata 和完整 transcript 复制、校验到 `runs/<id>.native-evidence/`，记录主 JSONL 和子产物的 SHA-256、runId/index 与原始来源。采集失败写 `runs/<id>.native-collection.log` 并停止运行。detached 的累计中间用量仅在同一 run 的终态产物通过验证后由终态替换；不同 run 即使同 session 也分别结算。离线归档重算可指定 `python3 bench/summarize.py <runs> --weight actual --bundle <frozen-bundle> --json <new-output.json>`；`runcheck.py <run.jsonl> --bundle <frozen-bundle>` 核验其计费证据。旧 eval 标记无效的运行仍列为 INVALID，费用只进入 attempt_spend，不追认统计样本；离线结果写到新文件。
 
+### 按交付汇总所有尝试
+
+```bash
+python3 -B bench/summarize.py --campaign /project/tmp/ppo-bench/results/<名称> --weight actual --json campaign-summary.json
+python3 -B bench/test_delivery_ledger.py
+```
+
+- `delivery_ledger` 只读 `runs/` 和 `void/` 中的现有产物。质量和行为比较仍使用当前 `runs/`。账本按 task、arm、rep 汇总所有尝试，以包含 Root assistant 消息的 JSONL 的 SHA-256 去重，再按 Native 收据的 runId/index 或 session 去重。收据冲突会使费用不完整。只有空重试归档与唯一一条明确的运行前失败记录匹配时才确认费用为零。证据不足时显示 `execution unproven`。空续跑占位目录单独列出。
+- `actual` 按执行模型在 `prices.json` 中的价格计算。其他 `--weight` 会另外显示 `simulated`，沿用原有换算规则。费用不完整时只报告已知下界和未知项，已验收数为零时单位成本为 `NA`。缺失 bundle 时，可识别的同步 `details.results` 收据所直接记录的模型和用量可以计入下界。无法验证子代理完整性时标记 `native accounting` 未知项。子代理用量须有结构化记录。健康预检、单次健康检查、离线 RPC 探测和评测测试均在 `unmetered` 中列出。
+- `pi_wall_seconds_sum` 汇总各次 Pi 进程的墙钟。`span_seconds` 从首次运行开始到末次 Pi 结束，含重试等待、后续准备和 resume 间的人工停机，不含首次开始前排队及末次评测。缺失墙钟时单列已知下界与未知尝试数。并发子代理的累计运行时长单列为 `child_runtime_seconds_sum`。续跑目录的时间戳来自脚本生成时刻。`resume_archives` 统计非空续跑归档，是人工介入次数的下界代理指标。无可归档内容的续跑、手工修改、排查 STOP 用时和首次开始前的等待均未记录。`stop_archives` 记录 `STOP.*` 文件数。
+- 计划取最后一份 `campaign.json.order`，并与观测到的交付取并集。没有有效计划时，以观测交付为计划。无法解析的标识以 `?|<rid>` 保留，在显式计划模式下归为未计划交付。两类交付的费用和验收数均进入全量单位成本。`not_started` 表示没有归档尝试，也可能只留下了 `STOP`。
+- `accepted` 要求当前尝试有效、`eval.pass` 为真、且 `non_target_tests_changed` 存在并为空。报告时与 aggregates 的 `pass` 数并列。`non_target_tests_changed` 只能发现 `tests/` 下非 target 测试文件的改动，接受状态无法证明 target 测试文件未改动。
+
 ## 运行
 
 Guard 从 `/proc/self/mountinfo` 读取挂载记录：当 `/tmp` 单独挂载时收集 `/tmp` 及其子挂载设备号并拒绝它们出现在 `/tmp` 之外；当 `/tmp` 只是根分区 `/` 下的普通目录（未单独挂载）时，允许同根分区的安全目录，但仍拒绝任何将 `/` 或 `/tmp` bind-mount 暴露到 `/tmp` 之外的挂载、以及位于仓库内或 `/tmp` 下的路径。设备限制继承于本地进程树；任务发给原有外部 daemon 或远程执行器时不能仅凭任务文本认为它们受限。

@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from native_results import children
+from native_results import children, children_with_keys
 from runcheck import check
 from summarize import parse_run
 
@@ -87,6 +87,10 @@ class NativeBenchTest(unittest.TestCase):
             self.assertTrue(collect_bundle(main, fixture, bundle))
             events = [json.loads(line) for line in main.read_text().splitlines()]
             rows, problems, launches, _ = children(events, main=main, bundle=bundle)
+            keyed, keyed_problems, keyed_launches, rejected = children_with_keys(events, main=main, bundle=bundle)
+            self.assertEqual(children(events, main=main, bundle=bundle),
+                             ([child for _, child in keyed], keyed_problems, keyed_launches, rejected))
+            self.assertTrue(all(key[0] == 'run-index' for key, _ in keyed))
             self.assertEqual(problems, [])
             self.assertEqual(launches, 1)
             self.assertEqual(len(rows), 1)
