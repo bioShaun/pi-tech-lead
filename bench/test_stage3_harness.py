@@ -69,6 +69,8 @@ esac
                 'BENCH_TEMP_RESOURCE': '{}',
             }
             env.pop('PI_CODING_AGENT_DIR', None)
+            env.pop('BENCH_ATTEMPT', None)
+            env.pop('BENCH_MAX_ATTEMPTS', None)
             done = subprocess.run(['bash', str(root / 'bench/run-body.sh'), 'T', 'stage3-probe-fast', '1'], env=env, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertEqual(done.stdout.count(' -e '), 2, done.stdout)
@@ -77,6 +79,15 @@ esac
             self.assertTrue(meta['arm'].get('loadPlugin'))
             self.assertEqual(meta['arm'].get('modelProfile'), 'stage3-probe-fast')
             self.assertEqual(meta['childOverrides']['architect']['model'], 'tcuni/gpt-6.1-terra')
+            self.assertEqual(meta['attempt'], 1)
+            self.assertEqual(meta['maxAttempts'], 1)
+
+            retry_env = {**env, 'BENCH_ATTEMPT': '2', 'BENCH_MAX_ATTEMPTS': '2'}
+            done = subprocess.run(['bash', str(root / 'bench/run-body.sh'), 'T', 'stage3-probe-fast', '1'], env=retry_env, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            meta = json.loads((root / 'out/runs/T-stage3-probe-fast-1.meta.json').read_text(encoding='utf-8'))
+            self.assertEqual(meta['attempt'], 2)
+            self.assertEqual(meta['maxAttempts'], 2)
 
     def test_fault_injection_native_tool_probe_requires_handoff_and_no_delegate(self):
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
@@ -392,6 +403,30 @@ console.log("PROBE_CASES_OK");
         fast_dir = Path('/project/tmp/ppo-bench/results/suite-fast-dry')
         if fast_dir.exists():
             shutil.rmtree(fast_dir)
+
+    def test_campaign_dry_run_records_current_retry_policy_on_resume(self):
+        results = Path('/project/tmp/ppo-bench/results')
+        results.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='retry-policy-', dir=results) as tmp:
+            campaign = Path(tmp) / 'campaign.json'
+            command = ['bash', str(BENCH / 'campaign.sh'), Path(tmp).name, '1', 'S3', 'direct-claude-sonnet', '--dry-run']
+            env = os.environ.copy()
+            for key in ('BENCH_MAX_ATTEMPTS', 'BENCH_RETRY_DELAY', 'BENCH_RUN_TIMEOUT'):
+                env.pop(key, None)
+            done = subprocess.run(command, env=env, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual(json.loads(campaign.read_text())['retryPolicy'], {
+                'maxAttempts': 2, 'retryDelay': 30, 'runTimeout': 3600,
+            })
+
+            resume_env = {**env, 'BENCH_MAX_ATTEMPTS': '3', 'BENCH_RETRY_DELAY': '010', 'BENCH_RUN_TIMEOUT': '120'}
+            done = subprocess.run([*command, '--resume'], env=resume_env, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            retry_policy = json.loads(campaign.read_text())['retryPolicy']
+            self.assertEqual(retry_policy, {
+                'maxAttempts': 3, 'retryDelay': 8, 'runTimeout': 120,
+            })
+            self.assertIn(f'; sleep {retry_policy["retryDelay"]}\n', (Path(tmp) / 'lanes/lane-0.sh').read_text())
 
     def test_campaign_deduplicates_health_check_and_aborts_on_failure(self):
         import shutil

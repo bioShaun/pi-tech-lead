@@ -170,9 +170,9 @@ fi
 PI_VERSION=$(pi --version 2>&1 | head -n 1)
 SUBAGENTS_VERSION=$(node -p "require('$SUBAGENTS/package.json').version" 2>/dev/null || printf unknown)
 START=$(date -Is)
-python3 - "$RUNS/$ID.meta.json" "$TASK_FILE" "$ARM_FILE" "$REP" "$PLUGIN_SHA" "$WORKTREE_DIRTY" "$PI_VERSION" "$SUBAGENTS_VERSION" "$SETTINGS_FILE" "$START" "$PLUGIN_REF" "$BENCH_TEMP_RESOURCE" "$LOAD_PLUGIN" "$MODEL_PROFILE" "$ROOT_THINKING" <<'PY'
+python3 - "$RUNS/$ID.meta.json" "$TASK_FILE" "$ARM_FILE" "$REP" "$PLUGIN_SHA" "$WORKTREE_DIRTY" "$PI_VERSION" "$SUBAGENTS_VERSION" "$SETTINGS_FILE" "$START" "$PLUGIN_REF" "$BENCH_TEMP_RESOURCE" "$LOAD_PLUGIN" "$MODEL_PROFILE" "$ROOT_THINKING" "$ATTEMPT" "$MAX_ATTEMPTS" <<'PY'
 import json, socket, sys
-out,tf,af,rep,sha,dirty,pi,sub,settings,start,plugin_ref,temp_resource,load_plugin,model_profile,root_thinking=sys.argv[1:]
+out,tf,af,rep,sha,dirty,pi,sub,settings,start,plugin_ref,temp_resource,load_plugin,model_profile,root_thinking,attempt,max_attempts=sys.argv[1:]
 try: child_settings=json.load(open(settings)).get('subagents',{})
 except (OSError,ValueError): child_settings={}
 overrides=child_settings.get('agentOverrides',{})
@@ -180,7 +180,7 @@ arm=json.load(open(af)); arm['pluginRef']=plugin_ref
 arm['loadPlugin']=(load_plugin == 'true')
 if model_profile: arm['modelProfile']=model_profile
 if root_thinking: arm['rootThinking']=root_thinking
-json.dump({'task':json.load(open(tf)),'arm':arm,'rep':rep,'pluginSha':sha or None,'dirty':dirty=='true','piVersion':pi,'piSubagentsVersion':sub,'childOverrides':overrides,'childDefaultModel':child_settings.get('defaultModel'),'childModelScope':child_settings.get('modelScope'),'start':start,'hostname':socket.gethostname(),'tempResource':json.loads(temp_resource)},open(out,'w'),indent=2)
+json.dump({'task':json.load(open(tf)),'arm':arm,'rep':rep,'pluginSha':sha or None,'dirty':dirty=='true','piVersion':pi,'piSubagentsVersion':sub,'childOverrides':overrides,'childDefaultModel':child_settings.get('defaultModel'),'childModelScope':child_settings.get('modelScope'),'start':start,'hostname':socket.gethostname(),'tempResource':json.loads(temp_resource),'attempt':int(attempt),'maxAttempts':int(max_attempts)},open(out,'w'),indent=2)
 PY
 
 BODY=$(<"$PROMPT_FILE")

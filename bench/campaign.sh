@@ -83,11 +83,14 @@ for rep in range(1,int(reps)+1):
   print(f'{rep}\t{task}\t{seed}\t'+','.join(order))
 PY
 )
-python3 - "$OUT/campaign.json" "$NAME" "$REPS" "$TASKS_CSV" "$ARMS_CSV" "$sha" "$ORDER" "$PARALLEL" "$worktree_sha" <<'PY'
+# Record the effective retry delay using the same Bash conversion as the lane's sleep.
+printf -v effective_retry_delay '%d' "$RETRY_DELAY" 2>/dev/null || effective_retry_delay=$RETRY_DELAY
+python3 - "$OUT/campaign.json" "$NAME" "$REPS" "$TASKS_CSV" "$ARMS_CSV" "$sha" "$ORDER" "$PARALLEL" "$worktree_sha" "$MAX_ATTEMPTS" "$effective_retry_delay" "$RUN_TIMEOUT" <<'PY'
 import json,sys,datetime
-p,n,reps,tasks,arms,sha,order,parallel,worktree_sha=sys.argv[1:]
+p,n,reps,tasks,arms,sha,order,parallel,worktree_sha,max_attempts,retry_delay,run_timeout=sys.argv[1:]
 data={'name':n,'reps':int(reps),'tasks':tasks.split(','),'arms':arms.split(','),'repo_head':sha,'parallel':int(parallel),'created':datetime.datetime.now().astimezone().isoformat(),'order':[{'rep':int(x.split('\t')[0]),'task':x.split('\t')[1],'seed':int(x.split('\t')[2]),'arms':x.split('\t')[3].split(',')} for x in order.splitlines()]}
 if worktree_sha: data['worktreeSha']=worktree_sha
+data['retryPolicy']={'maxAttempts':int(max_attempts),'retryDelay':int(retry_delay),'runTimeout':int(run_timeout)}
 open(p,'w').write(json.dumps(data,indent=2)+'\n')
 PY
 printf 'Order:\n%s\n' "$ORDER" | tee -a "$OUT/campaign.log"
