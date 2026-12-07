@@ -1,6 +1,6 @@
 # 07: Native 可选禁写护栏与 Lite 维护冻结裁决
 
-Status: ready-for-human
+Status: done
 Type: task
 Blocked by: 03, 04
 
@@ -31,3 +31,8 @@ Source: `../spec.md` W5。
 - **提案内容（待用户确认具体切换节奏）**：
   - 将 **Lite 模式冻结为仅修严重缺陷（bugfix-only）**，不再向 Lite 提示词、工具面或调度逻辑投入新特性，亦不新增 Native `tool_call` 禁写开关。
   - **保持现行默认模式与工具面不变**：暂不将仓库 `initialMode()` 硬编码默认值由 `lite` 切为 `native`（本机与 4090 已通过 `~/.pi/agent/planner-only.mode = native` 运行）；是否更改包级默认模式待用户另行拍板。
+
+## 最终裁定与落地（2026-12-07）
+
+- 用户于 `2026-12-07` 拍板：正式将 **Lite 模式冻结为仅修严重缺陷（bugfix-only）**，并将包级新会话默认模式 `initialMode()` 从 `lite` 切至 **`native`**；仍保留 `/planner-only lite`、`PI_PLANNER_ONLY_MODE=lite` 与旧版 `PI_PLANNER_ONLY=1` 显式入口，不新增 Native `tool_call` 禁写开关。
+- 同步修改 `index.ts`、`index.test.mjs`、`README.md`、`README.zh-CN.md`、`CONTEXT.md`、`CHANGELOG.md` 与 `docs/pi-planner-only-subtraction-plan.md` §0.1。

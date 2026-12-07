@@ -54,6 +54,7 @@
 | Native 分角色 token/cost 占比条与状态明细 | — | `.scratch/stage3-orchestration-polish/issues/05` | 无 | 消费 `pi-subagents` 既有 `cost` v1 RPC 返回的 `children[]` 与 `unresolvedAsyncChildren`；仅在 Native 模式挂载 `belowEditor` 单行双比例条（同时展示各角色 `%tok` 与 `%$`）并在 `/planner-only status` 输出分角色下界，`setStatus` 单行与 Lite 模式保持不变；不占用 `NATIVE_PROMPT` 字符 | 保留-仅工程 | 待用户 |
 | `planner-only-context` Native 忙态感知与空闲补提醒 | 本次优化 #1 | — | 防事故（真实发生） | `index.ts`、`handoff.ts`、`native-handoff.test.mjs`；双机 11-30~12-07 共 7 / 7 次 `handoff` `refused_busy` 丢简报均在收到 200k 预警后 1–2 步内立即发生；改为忙态先止损、空闲补提醒，不放宽双重忙态锁 | 保留-已证明 | 待用户 |
 | `architect` 探索工具预算（`toolBudget` 25/35）与增量修订约束 | 本次优化 #2 | — | 无（降费/防超时） | `agents/architect.md`、`index.ts` `NATIVE_PROMPT`、`contract.test.mjs`；双机 11-30~12-07 `architect` 均价 $4.17、单次高达 105 轮并出现 30 分钟超时，下窗口复核降费与超时清零效果 | 暂定-待证 | 待用户 |
+| 默认新会话模式切至 Native 并冻结 Lite 维护 | 本次收口 | `#07` | 无（收敛/减维护面） | `.scratch/stage3-orchestration-polish/issues/07-native-lite-convergence-decision.md`、`04-stage3-session-evidence-scan.md`；连续两窗口 Native 占比达标（97.7% → 100%）、零 Lite 独占锁/审计缺口事故、无子代理会话 0 次 ≥4 编辑越界 | 保留-仅工程 | 保留（用户 2026-12-07 拍板，#07） |
 
 ## 1. 现状规模
 

@@ -1,7 +1,8 @@
 /**
- * pi-planner-only: Native adds a neutral delegation instruction; Lite supplies
- * four tools, a short prompt, optional strict mode, and a cost line. Mode
- * preferences and session selection persist; delegated tasks have no ledger.
+ * pi-planner-only: Native (default) adds a neutral delegation instruction; Lite
+ * (maintenance-frozen) supplies four tools, a short prompt, optional strict mode,
+ * and a cost line. Mode preferences and session selection persist; delegated
+ * tasks have no ledger.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -50,11 +51,11 @@ function preference(): PlannerMode | undefined {
 	} catch { return undefined; }
 }
 
-/** Explicit mode, legacy flag, persisted preference, legacy marker, default. */
+/** Explicit mode, legacy flag, persisted preference, legacy marker, default ("native"). */
 export function initialMode(env: NodeJS.ProcessEnv = process.env): PlannerMode {
 	const config = loadConfig(env);
 	return config.mode ?? (config.enabled === undefined ? undefined : config.enabled ? "lite" : "off")
-		?? preference() ?? (existsSync(OFF_MARKER) ? "off" : "lite");
+		?? preference() ?? (existsSync(OFF_MARKER) ? "off" : "native");
 }
 
 function isStrict(env: NodeJS.ProcessEnv = process.env): boolean {

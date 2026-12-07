@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { Check } from "typebox/value";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { SUBAGENT_DELEGATION_REQUEST_EVENT, SUBAGENT_DELEGATION_RESPONSE_EVENT, SUBAGENT_DELEGATION_STARTED_EVENT } from "./subagent-delegation-contract.ts";
 import { fakeBus, tempDir, usage } from "./test-helpers.mjs";
 
@@ -107,6 +108,33 @@ try {
 	process.env.PI_SUBAGENT_CHILD = "1";
 	assert.equal(fakePi().tools.size, 0);
 	delete process.env.PI_SUBAGENT_CHILD;
+
+	// Default fresh-session mode is native when no override, preference, or off marker exists.
+	assert.equal(initialMode(), "native");
+	const defaultNative = fakePi(["read", "bash", "subagents_enable", "subagent"]);
+	await defaultNative.handlers.get("session_start")({ reason: "new" }, defaultNative.ctx);
+	assert.deepEqual(defaultNative.appended.at(-1), { type: "custom", customType: "planner-only-mode", data: { mode: "native" } });
+	assert.ok(defaultNative.active().includes("handoff"));
+	assert.ok(defaultNative.active().includes("subagents_enable"));
+	for (const toolName of ["delegate", "git_audit", "git_commit"]) {
+		assert.ok(!defaultNative.active().includes(toolName), `default native mode must exclude ${toolName}`);
+	}
+	assert.deepEqual(await defaultNative.handlers.get("before_agent_start")({ systemPrompt: "BASE" }, defaultNative.ctx), { systemPrompt: `BASE\n\n${NATIVE_PROMPT}` });
+
+	mkdirSync(dirname(OFF_MARKER), { recursive: true });
+	writeFileSync(OFF_MARKER, "");
+	assert.equal(initialMode(), "off");
+	rmSync(OFF_MARKER, { force: true });
+	assert.equal(initialMode(), "native");
+
+	process.env.PI_PLANNER_ONLY = "1";
+	assert.equal(initialMode(), "lite");
+	delete process.env.PI_PLANNER_ONLY;
+	assert.equal(initialMode(), "native");
+
+	// Select Lite explicitly so the Lite-mode suite below tests Lite behavior unchanged.
+	await defaultNative.commands.get("planner-only").handler("lite", defaultNative.ctx);
+	assert.equal(initialMode(), "lite");
 
 	const h = fakePi();
 	assert.deepEqual([...h.tools.keys()], ["delegate", "git_audit", "git_commit", "handoff"]);
@@ -1286,7 +1314,9 @@ try {
 		});
 	}
 
-	// Integration via fakePi and executeDelegate:
+	// Integration via fakePi and executeDelegate (Lite mode):
+	process.env.PI_PLANNER_ONLY_MODE = "lite";
+	try {
 	const h = fakePi();
 	await h.handlers.get("session_start")({}, h.ctx);
 
@@ -1336,6 +1366,9 @@ try {
 	const statusBar = h.statuses.at(-1);
 	assert.doesNotMatch(statusBar, /Role stats|calls|runs/);
 	assert.equal(h.widgets.length, 0);
+	} finally {
+		delete process.env.PI_PLANNER_ONLY_MODE;
+	}
 }
 
 // Native per-role token & cost share belowEditor widget and status breakdown (Native only).
@@ -1484,6 +1517,7 @@ console.log("index.test: ok");
 		delete process.env.PI_PLANNER_ONLY;
 	}
 
+	process.env.PI_PLANNER_ONLY_MODE = "lite";
 	const headless = fakePi();
 	await headless.handlers.get("session_start")({ reason: "new" }, headless.ctx);
 	const reqReady = Promise.withResolvers();

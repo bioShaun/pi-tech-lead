@@ -2,6 +2,8 @@
 
 ## 0.9.0-lite.0 - unreleased
 
+- 2026-12-07 Default mode switched to `native` & Lite maintenance-frozen (`#07`): `initialMode()` now defaults fresh sessions to `native` when no env override, `~/.pi/agent/planner-only.mode`, or legacy `planner-only.off` marker is present (`index.ts`), and Lite mode is formally frozen to bugfix-only (still selectable via `/planner-only lite`, `PI_PLANNER_ONLY_MODE=lite`, or legacy `PI_PLANNER_ONLY=1`). Synced `README.md`, `README.zh-CN.md`, `CONTEXT.md`, `docs/pi-planner-only-subtraction-plan.md`, and closed `#07`.
+
 - 2026-12-07 Stage 3 orchestration & cost optimizations (`#03` / `#04` / `#07` + dual-host 11-30..12-07 audit):
   - Busy-aware Native context warnings (`index.ts`, `handoff.ts`): when Root crosses `PI_PLANNER_ONLY_CONTEXT_WARN_TOKENS` in Native confirm/auto mode while subagents are active, `planner-only-context` explicitly warns not to call `handoff` yet (avoiding `refused_busy` discarded briefs) and emits a single idle handoff reminder once active subagents finish.
   - `architect` exploration guardrail & `scout -> architect` routing (`agents/architect.md`, `index.ts`): `architect` now declares `toolBudget: {"soft": 25, "hard": 35}` and forbids repo-wide scanning or full-repo rereads during R1/R2 revisions; `NATIVE_PROMPT` (`1,198` -> `1,176` chars) requires dispatching `scout` first when source locations are missing and extends the 2-round review stop-loss explicitly to both plans and implementations.
