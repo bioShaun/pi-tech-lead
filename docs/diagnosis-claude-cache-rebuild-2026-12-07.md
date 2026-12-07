@@ -48,3 +48,14 @@
 2. **宿主/扩展协同侧（Pi `pi-ai` 与注入类扩展）**：
    - 评估在 `anthropic-messages.js` 为长会话增设第二个对话级 `cache_control` 断点（例如固定在最近一次完整用户轮次或工具循环起点之前，而非仅挂在 `params[params.length - 1]`），使末尾插入的 `custom_message` 仅导致尾部小增量未命中而非整段 170k–190k 重写。
    - 评估 `pi-todo-context` 等非紧急状态快照（`triggerTurn: false`）在工具循环内部是否可延迟到回合结束再写入，避免打断当前轮次的 `thinking` 与工具缓存前缀。
+
+## 4. 源码级根因核实（`sub2api v0.2.27`）与客户端修复落地
+
+2026-12-07 进一步核对网关侧实际版本 `Wei-Shaw/sub2api` `v0.2.27` 源码（`backend/internal/service/gateway_service.go:1004-1068, 1179-1189, 1344-1370` 与 `metadata_userid.go`），已确认上述 2.1 与 2.2 实为同一底层机制的共振：
+
+1. **`v0.2.27` 对 Anthropic `/v1/messages` 不读取 `x-session-id` / `x-session-affinity` 请求头**，其 `GenerateSessionHash` 仅按三层优先级生成粘性会话哈希：
+   - 优先级 1：解析 `metadata.user_id`（`ParseMetadataUserID`，支持 `user_{64hex}_account_{uuid}_session_{36位UUID}` 或 JSON `{device_id, account_uuid, session_id}`），直接返回 `SessionID`；
+   - 优先级 2（`extractCacheableTextFromMessagesRaw`）：扫描 `messages` 中首条含 `cache_control: {type: "ephemeral"}` 块的消息，仅提取其 `type: "text"` 文本计算 `xxhash`，若为空则回退到 `systemText`；
+   - 优先级 3：回退到上下文与全量消息文本摘要。
+2. **与 Pi `1.8.0` 碰撞出账号乒乓**：Pi 默认不发 `metadata.user_id`，且 `anthropic-messages.js:1318-1340` 仅把 `cache_control` 挂在 `messages` 末条。当末条是纯 `tool_result` 块时，优先级 2 取不到 `text`，哈希回退到恒定的 `systemText`（稳定落在账号 A）；而一旦工具循环中途插入 `user` 消息或 `custom_message`（`pi-todo-context` / `subagent-notify` / `planner-only-context`），末条带 `cache_control` 的消息变为 `type: "text"`，哈希瞬时变成该消息文本的 `xxhash` 并随机切到账号 B（`cr=0` 或 `cr=8k`），下一轮 `tool_result` 又回弹回账号 A——完整解释了 `5becc0e5:L126 (173k) → L130 (8k) → L132 (173k)`。
+3. **客户端修复已落地**：在双机共用的扩展 `bioShaun/pi-instructions-cache-guard`（commit `b3121d2`，已同步至本机与 4090 并通过 15/15 单元测试）的 `before_provider_request` 钩子中，对 `anthropic-messages` 请求按当前 Pi `sessionId` 自动注入稳定的 `metadata.user_id`（命中 `sub2api` 优先级 1，不覆盖已有 `user_id`），使同一会话全部回合稳定锁定同一上游账号。`pi-planner-only` 运行时代码无需改动；后续仅余网关账号池容量（`503`/`429`）治理及可选的多断点/`pi-todo` 优化。
