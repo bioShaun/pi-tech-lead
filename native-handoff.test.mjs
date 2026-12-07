@@ -34,7 +34,7 @@ function harness() {
 			const next = makePi();
 			plannerOnly(next);
 			await handlers.get("session_start")({ reason: "new" }, ctx);
-			if (failMode) await commands.get("planner-only").handler("off", ctx);
+			if (failMode) await commands.get("tech-lead").handler("off", ctx);
 			await withSession(ctx);
 			return {};
 		},
@@ -55,7 +55,7 @@ function harness() {
 async function ready() {
 	const h = harness();
 	await h.handlers.get("session_start")({ reason: "new" }, h.ctx);
-	await h.commands.get("planner-only").handler("handoff", h.ctx);
+	await h.commands.get("tech-lead").handler("handoff", h.ctx);
 	return h;
 }
 const schedule = h => h.tools.get("handoff").execute("native", { brief, progress }, undefined, undefined, h.ctx);
@@ -91,7 +91,7 @@ test("handoff cannot dispatch while schedule status is pending", async () => {
 	const queued = h.queued.length;
 	await h.handlers.get("agent_settled")({}, h.ctx);
 	assert.equal(h.queued.length, queued);
-	await h.commands.get("planner-only").handler("handoff", h.ctx);
+	await h.commands.get("tech-lead").handler("handoff", h.ctx);
 	assert.equal(h.calls(), 0);
 	await reply(data({}));
 	assert.equal((await scheduled).details.ok, true);
@@ -104,7 +104,7 @@ for (const action of ["drop", "reset", "off", "shutdown", "session-change"]) tes
 	if (action === "shutdown") await h.handlers.get("session_shutdown")({}, h.ctx);
 	else if (action === "session-change") h.sessionId("other");
 	else if (action === "reset") await h.handlers.get("session_start")({ reason: "new" }, h.ctx);
-	else await h.commands.get("planner-only").handler(action === "drop" ? "handoff drop" : "off", h.ctx);
+	else await h.commands.get("tech-lead").handler(action === "drop" ? "handoff drop" : "off", h.ctx);
 	await reply(data({ fleet: { ...status.fleet, totalActive: 1 } }));
 	assert.equal((await pending).details.ok, false);
 	const count = h.queued.length;
@@ -112,7 +112,7 @@ for (const action of ["drop", "reset", "off", "shutdown", "session-change"]) tes
 	assert.equal(h.queued.length, count);
 	h.setResponse(data({}));
 	if (action !== "session-change") {
-		await h.commands.get("planner-only").handler("handoff", h.ctx);
+		await h.commands.get("tech-lead").handler("handoff", h.ctx);
 		assert.equal(h.calls(), 0);
 	}
 });
@@ -123,10 +123,10 @@ for (const action of ["drop", "reset", "off"]) for (const stage of ["git", "stat
 	let release;
 	if (stage === "git") { const gate = deferred(); h.onGit(() => gate.promise); release = () => gate.resolve(); }
 	else { const reply = heldReply(h); release = () => reply(data({})); }
-	const dispatch = h.commands.get("planner-only").handler("handoff", h.ctx);
+	const dispatch = h.commands.get("tech-lead").handler("handoff", h.ctx);
 	await new Promise(resolve => setImmediate(resolve));
 	if (action === "reset") await h.handlers.get("session_start")({ reason: "new" }, h.ctx);
-	else await h.commands.get("planner-only").handler(action === "drop" ? "handoff drop" : "off", h.ctx);
+	else await h.commands.get("tech-lead").handler(action === "drop" ? "handoff drop" : "off", h.ctx);
 	await release();
 	await dispatch;
 	assert.equal(h.calls(), 0);
@@ -137,8 +137,8 @@ test("concurrent manual handoffs create only one session", async () => {
 	assert.equal((await schedule(h)).details.ok, true);
 	const gate = deferred();
 	h.onGit(() => gate.promise);
-	const first = h.commands.get("planner-only").handler("handoff", h.ctx);
-	const second = h.commands.get("planner-only").handler("handoff", h.ctx);
+	const first = h.commands.get("tech-lead").handler("handoff", h.ctx);
+	const second = h.commands.get("tech-lead").handler("handoff", h.ctx);
 	gate.resolve();
 	await Promise.all([first, second]);
 	assert.equal(h.calls(), 1);
@@ -165,12 +165,12 @@ test("drop discards a blocked brief without automatic dispatch", async () => {
 	const h = await ready();
 	h.setResponse(data({ fleet: { ...status.fleet, totalActive: 1 } }));
 	assert.equal((await schedule(h)).details.ok, false);
-	await h.commands.get("planner-only").handler("handoff drop", h.ctx);
+	await h.commands.get("tech-lead").handler("handoff drop", h.ctx);
 	h.setResponse(data({}));
 	const count = h.queued.length;
 	await h.handlers.get("agent_settled")({}, h.ctx);
 	assert.equal(h.queued.length, count);
-	await h.commands.get("planner-only").handler("handoff", h.ctx);
+	await h.commands.get("tech-lead").handler("handoff", h.ctx);
 	assert.equal(h.calls(), 0);
 	assert.match(h.queued.at(-1), /Call the handoff tool/);
 });
@@ -196,7 +196,7 @@ for (const [name, response] of [
 	await h.handlers.get("agent_settled")({}, h.ctx);
 	assert.equal(h.calls(), 0);
 	h.setResponse(data({}));
-	await h.commands.get("planner-only").handler("handoff", h.ctx);
+	await h.commands.get("tech-lead").handler("handoff", h.ctx);
 	assert.equal(h.calls(), 0);
 	assert.match(h.queued.at(-1), /Call the handoff tool/);
 });
@@ -211,12 +211,12 @@ for (const response of [data({ fleet: { ...status.fleet, totalActive: 1 } }), { 
 	const h = await ready();
 	assert.equal((await schedule(h)).details.ok, true);
 	h.onGit(() => h.setResponse(response));
-	await h.commands.get("planner-only").handler("handoff", h.ctx);
+	await h.commands.get("tech-lead").handler("handoff", h.ctx);
 	assert.equal(h.calls(), 0);
 	assert.ok(h.notices.some(value => typeof value === "string" && /next handoff call.*replace/i.test(value)));
 	h.onGit(undefined);
 	h.setResponse(data({}));
-	await h.commands.get("planner-only").handler("handoff", h.ctx);
+	await h.commands.get("tech-lead").handler("handoff", h.ctx);
 	assert.equal(h.calls(), 1);
 });
 
@@ -235,14 +235,14 @@ test("Native failed dispatch brief is replaced by a new brief", async () => {
 	const h = await ready();
 	assert.equal((await schedule(h)).details.ok, true);
 	h.setResponse(data({ fleet: { ...status.fleet, totalActive: 1 } }));
-	await h.commands.get("planner-only").handler("handoff", h.ctx);
+	await h.commands.get("tech-lead").handler("handoff", h.ctx);
 	h.setResponse(data({}));
 	await h.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 200000, output: 1 } } }, h.ctx);
 	const fresh = "New work and next steps. ".repeat(12);
 	const replacement = await h.tools.get("handoff").execute("new", { brief: fresh, progress }, undefined, undefined, h.ctx);
 	assert.equal(replacement.details.ok, true);
 	assert.match(replacement.content[0].text, /replaces/);
-	await h.commands.get("planner-only").handler("handoff", h.ctx);
+	await h.commands.get("tech-lead").handler("handoff", h.ctx);
 	assert.ok(h.sent.at(-1).includes(fresh));
 	assert.ok(!h.sent.at(-1).includes(brief));
 });
@@ -252,7 +252,7 @@ test("Native user initiated confirm sends automatically", async () => {
 	try {
 		const h = await ready();
 		assert.equal((await schedule(h)).details.ok, true);
-		await h.commands.get("planner-only").handler("handoff", h.ctx);
+		await h.commands.get("tech-lead").handler("handoff", h.ctx);
 		assert.equal(h.sent.length, 1);
 		assert.equal(h.editor.length, 0);
 	} finally { process.env.PI_PLANNER_ONLY_HANDOFF = "auto"; }
@@ -263,7 +263,7 @@ test("Native handoff preserves source mode, model and thinking", async () => {
 	assert.equal((await schedule(h)).details.ok, true);
 	process.env.PI_PLANNER_ONLY_MODE = "off";
 	try {
-		await h.commands.get("planner-only").handler("handoff", h.ctx);
+		await h.commands.get("tech-lead").handler("handoff", h.ctx);
 		assert.deepEqual(h.ctx.model, { provider: "source", id: "one" });
 		assert.equal(h.ctx.thinkingLevel, "high");
 		assert.equal(h.branch().at(-1).data.mode, "native");
@@ -279,11 +279,11 @@ test("mode restore failure does not send brief", async () => {
 	const h = await ready();
 	assert.equal((await schedule(h)).details.ok, true);
 	h.failMode(true);
-	await h.commands.get("planner-only").handler("handoff", h.ctx);
+	await h.commands.get("tech-lead").handler("handoff", h.ctx);
 	assert.equal(h.sent.length, 0);
 	assert.ok(h.notices.some(value => typeof value === "string" && /retry|drop/i.test(value)));
 	h.failMode(false);
-	await h.commands.get("planner-only").handler("handoff", h.ctx);
+	await h.commands.get("tech-lead").handler("handoff", h.ctx);
 	assert.ok(h.sent.some(message => message.includes(brief)), "failed restore retains brief for retry");
 });
 
@@ -307,20 +307,20 @@ for (const [name, response, reason] of [
 		assert.match(admission.content[0].text, reason);
 		assert.doesNotMatch(admission.content[0].text, /SECRET|injected status error/);
 		const before = h.events.emitted.filter(([event]) => event === "subagents:rpc:v1:request").length;
-		await h.commands.get("planner-only").handler("handoff-status", h.ctx);
+		await h.commands.get("tech-lead").handler("handoff-status", h.ctx);
 		assert.match(h.notices.at(-1), reason);
 		assert.equal(h.events.emitted.filter(([event]) => event === "subagents:rpc:v1:request").length, before + 1);
 		h.setResponse(data({}));
 		assert.equal((await schedule(h)).details.ok, true);
 		h.setResponse(response);
-		await h.commands.get("planner-only").handler("handoff", h.ctx);
+		await h.commands.get("tech-lead").handler("handoff", h.ctx);
 		assert.equal(h.calls(), 0);
 		assert.match(h.notices.at(-1), reason);
 		h.setResponse(data({}));
-		await h.commands.get("planner-only").handler("handoff-status", h.ctx);
+		await h.commands.get("tech-lead").handler("handoff-status", h.ctx);
 		assert.match(h.notices.at(-1), /idle/);
 		assert.equal(h.calls(), 0);
-		await h.commands.get("planner-only").handler("handoff", h.ctx);
+		await h.commands.get("tech-lead").handler("handoff", h.ctx);
 		assert.equal(h.calls(), 1);
 		assert.ok(h.sent.at(-1).includes(brief));
 	} finally { globalThis.setTimeout = originalSet; globalThis.clearTimeout = originalClear; }
@@ -331,7 +331,7 @@ test("handoff-status is read-only and exact; stale notifications are harmless", 
 	assert.equal((await schedule(h)).details.ok, true);
 	const queued = h.queued.length, branch = [...h.branch()];
 	const reply = heldReply(h);
-	const pending = h.commands.get("planner-only").handler("handoff-status", h.ctx);
+	const pending = h.commands.get("tech-lead").handler("handoff-status", h.ctx);
 	h.sessionId("changed");
 	let staleNotices = 0;
 	h.ctx.ui.notify = () => { staleNotices++; throw new Error("stale context"); };
@@ -344,22 +344,22 @@ test("handoff-status is read-only and exact; stale notifications are harmless", 
 	h.ctx.ui.notify = message => h.notices.push(message);
 	h.setResponse(data({}));
 	const before = h.events.emitted.length;
-	await h.commands.get("planner-only").handler("handoff-status extra", h.ctx);
+	await h.commands.get("tech-lead").handler("handoff-status extra", h.ctx);
 	assert.ok(!h.events.emitted.slice(before).some(([event]) => event === "subagents:rpc:v1:request"));
 	assert.equal(h.calls(), 0);
-	await h.commands.get("planner-only").handler("handoff", h.ctx);
+	await h.commands.get("tech-lead").handler("handoff", h.ctx);
 	assert.ok(h.sent.at(-1).includes(brief));
 });
 
 test("status is Native only and does not authorize a later admission", async () => {
 	const h = await ready();
-	await h.commands.get("planner-only").handler("handoff-status", h.ctx);
+	await h.commands.get("tech-lead").handler("handoff-status", h.ctx);
 	assert.match(h.notices.at(-1), /idle/);
 	h.setResponse(data({ fleet: { ...status.fleet, totalActive: 1 } }));
 	assert.equal((await schedule(h)).details.ok, false);
-	await h.commands.get("planner-only").handler("off", h.ctx);
+	await h.commands.get("tech-lead").handler("off", h.ctx);
 	const before = h.events.emitted.filter(([event]) => event === "subagents:rpc:v1:request").length;
-	await h.commands.get("planner-only").handler("handoff-status", h.ctx);
+	await h.commands.get("tech-lead").handler("handoff-status", h.ctx);
 	assert.match(h.notices.at(-1), /requires.*Native/);
 	assert.equal(h.events.emitted.filter(([event]) => event === "subagents:rpc:v1:request").length, before);
 });
@@ -378,7 +378,7 @@ test("malformed reply throwing during inspection fails closed and releases liste
 test("status notification failure after reply does not reject the command", async () => {
 	const h = await ready();
 	const reply = heldReply(h);
-	const pending = h.commands.get("planner-only").handler("handoff-status", h.ctx);
+	const pending = h.commands.get("tech-lead").handler("handoff-status", h.ctx);
 	h.ctx.ui.notify = () => { throw new Error("stale context"); };
 	await reply(data({}));
 	await assert.doesNotReject(pending);

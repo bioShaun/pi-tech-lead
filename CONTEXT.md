@@ -13,10 +13,10 @@ One Root session's choice of Off, Native, or Lite delegation behavior.
 The extension contributes no delegation instructions or active execution tools.
 
 **Native**:
-The default mode for fresh sessions: the role-routed instruction, with delegation and child lifecycle owned by pi-subagents, observational usage accounting (including a Native-only `belowEditor` per-role token and cost share widget plus `/planner-only status` breakdown from pi-subagents' cost RPC), and shared context warnings and Root handoff. Plan contracts go to the packaged `architect` agent; no Lite delegation or Git tools or strict control behavior.
+The default mode for fresh sessions: the role-routed instruction, with delegation and child lifecycle owned by pi-subagents, observational usage accounting (including a Native-only `belowEditor` per-role token and cost share widget plus `/tech-lead status` breakdown from pi-subagents' cost RPC), and shared context warnings and Root handoff. Plan contracts go to the packaged `architect` agent; no Lite delegation or Git tools or strict control behavior.
 
 **Lite**:
-Maintenance-frozen (bugfix-only) legacy mode, selectable via `/planner-only lite`, `PI_PLANNER_ONLY_MODE=lite`, or legacy `PI_PLANNER_ONLY=1`: the extension's guided delegation interface, change summaries, optional strict behavior, and acceptance by Root. The Root/child/role contract below applies here.
+Maintenance-frozen (bugfix-only) legacy mode, selectable via `/tech-lead lite`, `PI_PLANNER_ONLY_MODE=lite`, or legacy `PI_PLANNER_ONLY=1`: the extension's guided delegation interface, change summaries, optional strict behavior, and acceptance by Root. The Root/child/role contract below applies here.
 
 **Root**:
 The parent session. It plans, delegates, inspects the actual changes, and commits. It may do small tasks itself unless strict mode is on.
@@ -36,7 +36,7 @@ A child that searches and reads code and returns compact findings. Runs as the b
 A child that runs checks and reports each command with its exit code. Runs as the package `planner-validator` agent.
 
 **Reviewer**:
-A read-only child that inspects changes with no shell and no cwd lock, ending with a verdict. Runs as the builtin `reviewer` agent. Optional `base` inlines a clean committed `base...HEAD` diff (up to 32 KiB); larger committed ranges can use the optional `reviewer-git.ts` `git_review` extension when mounted via `subagentOnlyExtensions`.
+A read-only child that inspects changes with no shell and no cwd lock, ending with a verdict. Runs as the builtin `reviewer` agent. Optional `base` inlines a clean committed `base...HEAD` diff (up to 32 KiB); larger committed ranges can use the optional `reviewer-git.ts` `git_review` extension when mounted via `subagentOnlyExtensions` (configurable via `/tech-lead setup` or `node scripts/setup-native.mjs`).
 
 **Architect**:
 A read-only child in Native mode that explores in fresh context and drafts or revises a citable plan contract without editing files or running shell commands. Runs as the package `architect` agent (`agents/architect.md`, with a `toolBudget` guardrail of `soft: 25, hard: 35`, scoped exploration rather than repo-wide scanning, and incremental R1/R2 revisions); the builtin `oracle` agent remains available separately as a fork-context decision-consistency advisor.

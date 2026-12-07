@@ -1,5 +1,5 @@
 /**
- * pi-planner-only: Native (default) adds a neutral delegation instruction; Lite
+ * pi-tech-lead: Native (default) adds a neutral delegation instruction; Lite
  * (maintenance-frozen) supplies four tools, a short prompt, optional strict mode,
  * and a cost line. Mode preferences and session selection persist; delegated
  * tasks have no ledger.
@@ -24,6 +24,7 @@ export { rootUsageOf } from "./host.ts";
 import { GIT_AUDIT_OPERATIONS, gitCommit, runGitAudit } from "./git.ts";
 import type { GitAuditRequest, GitRunner } from "./git.ts";
 import { loadArtifactDir } from "./subagent-artifacts.ts";
+import { applyNativeSetup, collectModelCandidates, formatSetupCheckReport, formatStartupNotice, inspectNativeSetup } from "./native-setup.ts";
 import { HANDOFF_CHAIN_ENTRY, RootHandoff, handoffMode, handoffModeSetting, takeHandoffChain, takeHandoffMode } from "./handoff.ts";
 import type { NativeActivity } from "./handoff.ts";
 export { HANDOFF_PREFERENCE, handoffMode, formatStatusLines } from "./handoff.ts";
@@ -37,7 +38,7 @@ const GIT_TIMEOUT_MS = 30_000;
 export const MAX_COMMIT_MESSAGE_CHARS = 2_000;
 const PLUGIN_TOOLS = ["delegate", "git_audit", "git_commit", "handoff"] as const;
 const STRICT_BLOCKED_TOOLS = new Set(["edit", "write", "bash"]);
-/** pi-subagents' own Root-facing tools; hidden while planner-only is enabled. */
+/** pi-subagents' own Root-facing tools; hidden while tech-lead is enabled. */
 export const HIDDEN_HOST_TOOLS = ["subagents_enable", "subagent"] as const;
 const HIDDEN_HOST_TOOL_SET = new Set<string>(HIDDEN_HOST_TOOLS);
 
@@ -349,7 +350,7 @@ function statusText(theme: StatusTheme, session: PlannerSession, mode: PlannerMo
 
 function updateStatus(session: PlannerSession, ctx: ExtensionContext, mode: PlannerMode): void {
 	if (!ctx.hasUI) return;
-	const label = mode === "lite" ? `planner-only${isStrict() ? " (strict)" : ""} · ${statusTotals(session)}` : mode === "native" ? `planner-only: native · ${nativeTotals(session)}` : `planner-only: ${mode}`;
+	const label = mode === "lite" ? `tech-lead${isStrict() ? " (strict)" : ""} · ${statusTotals(session)}` : mode === "native" ? `tech-lead: native · ${nativeTotals(session)}` : `tech-lead: ${mode}`;
 	ctx.ui.setStatus(STATUS_KEY, statusText(ctx.ui.theme, session, mode, label));
 }
 
@@ -380,7 +381,7 @@ function sendContextWarning(host: HostAdapter, tokens: number, activity: "idle" 
 	const mode = handoffMode();
 	const continuation = "Finish the current bounded operation. Report progress against the user's goal and stop only if all work requested by the user is complete, the user explicitly asked to pause, or continuing genuinely requires a user decision. Otherwise hand off authorized work that still advances the goal, including necessary prerequisites: prepare a complete handoff brief with the handoff tool. If infrastructure work dominates, say so honestly in progress; that alone is not a reason to stop.";
 	const advice = mode === "off"
-		? "At a task boundary, suggest the user run /planner-only handoff for a fresh session from a brief, or use /compact with what to keep if the context is mostly stale exploration. This is advisory; do not initiate a handoff."
+		? "At a task boundary, suggest the user run /tech-lead handoff for a fresh session from a brief, or use /compact with what to keep if the context is mostly stale exploration. This is advisory; do not initiate a handoff."
 		: activity === "busy"
 			? "Background subagents are still running — do NOT call the handoff tool yet (it will be refused and the brief discarded). Wait for running subagents to finish and inspect their results, then hand off authorized remaining work with the handoff tool."
 			: mode === "confirm"
@@ -426,7 +427,7 @@ async function executeDelegate(
 	onUpdate: ((text: string) => void) | undefined,
 	ctx: ExtensionContext,
 ) {
-	if (modeOf(runtime) !== "lite") return refusal("Delegate unavailable: planner-only Lite mode is inactive.");
+	if (modeOf(runtime) !== "lite") return refusal("Delegate unavailable: tech-lead Lite mode is inactive.");
 	const { git, session, host } = runtime;
 	const outcome = await session.trackDelegation(() => runDelegation(
 		{
@@ -449,7 +450,7 @@ async function executeDelegate(
 }
 
 async function executeGitAudit(runtime: PlannerRuntime, params: GitAuditRequest & { cwd?: string }, ctx: ExtensionContext) {
-	if (modeOf(runtime) !== "lite") return refusal("Git audit unavailable: planner-only Lite mode is inactive.");
+	if (modeOf(runtime) !== "lite") return refusal("Git audit unavailable: tech-lead Lite mode is inactive.");
 	const { git } = runtime;
 	const { cwd, ...request } = params;
 	// Models often send optional fields as ""; treat an empty path as "no path filter".
@@ -459,7 +460,7 @@ async function executeGitAudit(runtime: PlannerRuntime, params: GitAuditRequest 
 }
 
 async function executeGitCommit(runtime: PlannerRuntime, params: { message: string; paths?: string[]; cwd?: string }, ctx: ExtensionContext) {
-	if (modeOf(runtime) !== "lite") return refusal("Git commit unavailable: planner-only Lite mode is inactive.");
+	if (modeOf(runtime) !== "lite") return refusal("Git commit unavailable: tech-lead Lite mode is inactive.");
 	const { git } = runtime;
 	const outcome = await gitCommit(git, resolveCwd(ctx, params.cwd), params.message, params.paths);
 	return textResult(outcome.text, { ok: outcome.ok });
@@ -516,12 +517,103 @@ function notifyStatus(runtime: PlannerRuntime, ctx: ExtensionContext): void {
 		.map((r) => `  ${r}: ${formatRoleSummary(session.roleStats[r])}`);
 	const roleBlock = roleLines.length ? `\nRole stats (current session; completed = runtime terminal; cumulative duration includes concurrent child time, not total wall time):\n${roleLines.join("\n")}` : "";
 	const savedPreference = preference();
-	ctx.ui.notify(`planner-only ${mode === "lite" ? "on" : mode}${mode === "lite" && isStrict() ? ", strict" : ""}${env}; next fresh session: ${initialMode()}${savedPreference ? ` (preference: ${savedPreference})` : ""}; handoff: ${handoff.mode} (source: ${handoff.source})${chainText}${mode === "native" ? `\n${nativeTotals(session)}${formatNativeRoleStatusBlock(session.nativeChild)}\nChild usage is a recorded lower bound; missing or incomplete workflow receipts may omit usage.` : mode === "lite" ? `\n${statusTotals(session)}${roleBlock}` : ""}`, "info");
+	ctx.ui.notify(`tech-lead ${mode === "lite" ? "on" : mode}${mode === "lite" && isStrict() ? ", strict" : ""}${env}; next fresh session: ${initialMode()}${savedPreference ? ` (preference: ${savedPreference})` : ""}; handoff: ${handoff.mode} (source: ${handoff.source})${chainText}${mode === "native" ? `\n${nativeTotals(session)}${formatNativeRoleStatusBlock(session.nativeChild)}\nChild usage is a recorded lower bound; missing or incomplete workflow receipts may omit usage.` : mode === "lite" ? `\n${statusTotals(session)}${roleBlock}` : ""}`, "info");
+}
+
+const SETUP_USAGE = "Usage: /tech-lead setup [--check | --architect-model <provider/model>]";
+const SETUP_SKIP_OPTION = "Skip (leave architect model unset / use fallback)";
+
+function parseSetupArgs(rawArgs: string): { kind: "apply" } | { kind: "check" } | { kind: "apply"; architectModel: string } | { kind: "usage" } {
+	const trimmed = rawArgs.trim();
+	if (!trimmed) return { kind: "apply" };
+	if (trimmed === "--check" || trimmed === "check") return { kind: "check" };
+	const tokens = trimmed.split(/\s+/);
+	if (tokens.length === 2 && tokens[0] === "--architect-model" && tokens[1]) {
+		return { kind: "apply", architectModel: tokens[1] };
+	}
+	if (tokens.length === 1 && tokens[0].startsWith("--architect-model=")) {
+		const value = tokens[0].slice("--architect-model=".length).trim();
+		if (value) return { kind: "apply", architectModel: value };
+	}
+	return { kind: "usage" };
+}
+
+async function handleSetupCommand(rawArgs: string, pi: ExtensionAPI, ctx: ExtensionCommandContext): Promise<void> {
+	const parsed = parseSetupArgs(rawArgs);
+	if (parsed.kind === "usage") {
+		ctx.ui.notify(SETUP_USAGE, "warning");
+		return;
+	}
+	const activeTools = pi.getActiveTools();
+	if (parsed.kind === "check") {
+		const report = inspectNativeSetup({ agentDir: AGENT_DIR, activeTools });
+		ctx.ui.notify(formatSetupCheckReport(report), report.needsReviewerSetup || report.piSubagentsStatus === "missing" ? "warning" : "info");
+		return;
+	}
+
+	let architectModel = "architectModel" in parsed ? parsed.architectModel : undefined;
+	const report = inspectNativeSetup({ agentDir: AGENT_DIR, activeTools });
+	if (report.settingsStatus === "invalid") {
+		ctx.ui.notify(`tech-lead setup failed: ${report.settingsError ?? "invalid settings.json"}`, "warning");
+		return;
+	}
+	if (report.structureErrors.length > 0) {
+		ctx.ui.notify(`tech-lead setup aborted: ${report.structureErrors.join("; ")}`, "warning");
+		return;
+	}
+	if (report.reviewerToolsStatus === "forbidden") {
+		ctx.ui.notify(`tech-lead setup aborted: reviewer.tools has forbidden tools (${report.forbiddenTools.join(", ")}); remove them manually from ${report.settingsPath}.`, "warning");
+		return;
+	}
+
+	if (architectModel === undefined && report.architectModelStatus === "missing" && ctx.hasUI && typeof ctx.ui.select === "function") {
+		let availableModels: readonly { provider: string; id: string }[] | undefined;
+		try {
+			availableModels = ctx.modelRegistry?.getAvailable?.();
+		} catch {}
+		const candidates = collectModelCandidates(report, { currentModel: ctx.model, availableModels });
+		if (candidates.length > 0) {
+			const choice = await ctx.ui.select(
+				"Select model for architect subagent (optional; already packaged with fallback)",
+				[...candidates.map((c) => c.label), SETUP_SKIP_OPTION],
+			);
+			if (choice === undefined) {
+				ctx.ui.notify("tech-lead setup cancelled; settings.json unchanged.", "info");
+				return;
+			}
+			if (choice !== SETUP_SKIP_OPTION) {
+				architectModel = candidates.find((c) => c.label === choice)?.id;
+			}
+		}
+	}
+
+	const result = applyNativeSetup({ agentDir: AGENT_DIR, activeTools, architectModel });
+	if (!result.ok) {
+		ctx.ui.notify(`tech-lead setup failed: ${result.error ?? "unknown error"}`, "warning");
+		return;
+	}
+	if (!result.changed) {
+		const lines = ["tech-lead setup: already configured; no changes made.", ...result.warnings.map((w) => `Note: ${w}`)];
+		ctx.ui.notify(lines.join("\n"), "info");
+		return;
+	}
+	const lines = [
+		`tech-lead setup updated ${report.settingsPath}:`,
+		...result.changes.map((c) => `- ${c}`),
+		...(result.backupPath ? [`Backup: ${result.backupPath}`] : []),
+		...result.warnings.map((w) => `Note: ${w}`),
+		"Run /reload to apply the updated settings.",
+	];
+	ctx.ui.notify(lines.join("\n"), "info");
 }
 
 async function plannerCommand(runtime: PlannerRuntime, args: string, ctx: ExtensionCommandContext): Promise<void> {
 	const raw = args.trim();
 	const cmd = raw.toLowerCase();
+	if (/^setup(?:\s|$)/.test(cmd)) {
+		await handleSetupCommand(raw.slice(5).trim(), runtime.pi, ctx);
+		return;
+	}
 	if (await runtime.handoff.command(raw, ctx)) return;
 	if (cmd === "native" || cmd === "lite") {
 		mkdirSync(dirname(MODE_PREFERENCE), { recursive: true });
@@ -587,6 +679,7 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 	let widgetMountedCtx: ExtensionContext | undefined;
 	let widgetHandle: { tui: { requestRender(): void }; theme: ExtensionContext["ui"]["theme"]; snapshot: NativeChildSnapshot } | undefined;
 	let rpcWidgetVisible = false;
+	let setupNoticeShown = false;
 	const clearRoleWidget = (ctx?: ExtensionContext): void => {
 		const target = ctx ?? widgetMountedCtx ?? nativeContext;
 		if (target?.hasUI && typeof target.ui?.setWidget === "function" && (widgetHandle || rpcWidgetVisible)) {
@@ -757,8 +850,8 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 		},
 	});
 
-	pi.registerCommand("planner-only", {
-		description: "planner-only on | off | native | lite | status | handoff-status | handoff-mode [off|confirm|auto] | handoff [goal]",
+	pi.registerCommand("tech-lead", {
+		description: "tech-lead on | off | native | lite | status | setup [--check | --architect-model <provider/model>] | handoff-status | handoff-mode [off|confirm|auto] | handoff [goal]",
 		handler: (args, ctx) => plannerCommand(runtime, args, ctx),
 	});
 
@@ -775,6 +868,14 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 		handoff.reset();
 		syncTools(runtime);
 		refreshStatusUI(ctx, modeOf(runtime));
+		if (!setupNoticeShown && modeOf(runtime) === "native" && ctx.hasUI && chain === undefined) {
+			setupNoticeShown = true;
+			const report = inspectNativeSetup({ agentDir: AGENT_DIR, activeTools: pi.getActiveTools() });
+			const notice = formatStartupNotice(report);
+			if (notice) {
+				try { ctx.ui.notify(notice.text, notice.level); } catch {}
+			}
+		}
 	});
 	pi.on("session_before_switch", async (_event, ctx) => guardSessionBoundary(runtime, ctx));
 	pi.on("session_before_fork", async (_event, ctx) => guardSessionBoundary(runtime, ctx));
@@ -818,11 +919,11 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 	pi.on("tool_call", async (event, ctx) => {
 		if (modeOf(runtime) !== "lite") return;
 		if (HIDDEN_HOST_TOOL_SET.has(event.toolName)) {
-			return { block: true, reason: `planner-only: use the delegate tool instead of ${event.toolName}.` };
+			return { block: true, reason: `tech-lead: use the delegate tool instead of ${event.toolName}.` };
 		}
 		if (!isStrict() || !STRICT_BLOCKED_TOOLS.has(event.toolName)) return;
-		if (ctx.hasUI) ctx.ui.notify(`planner-only strict: blocked ${event.toolName}`, "warning");
-		return { block: true, reason: `planner-only strict mode: Root may not use ${event.toolName}. Delegate it (role "worker" to change files, "validator" to run commands).` };
+		if (ctx.hasUI) ctx.ui.notify(`tech-lead strict: blocked ${event.toolName}`, "warning");
+		return { block: true, reason: `tech-lead strict mode: Root may not use ${event.toolName}. Delegate it (role "worker" to change files, "validator" to run commands).` };
 	});
 
 	pi.on("session_compact", async (_event, ctx) => {

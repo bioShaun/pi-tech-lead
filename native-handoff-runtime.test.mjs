@@ -75,7 +75,7 @@ async function fixture(t, count) {
 
 for (const count of [1, 3]) test(`Pi ${VERSION}: ${count} Native handoff${count === 1 ? "" : "s nested during delivery"}`, { timeout: 15000 }, async t => {
 	const { runtime, sessions, briefs, progress, model, errors, outerDone } = await fixture(t, count);
-	await runtime.session.prompt("/planner-only handoff");
+	await runtime.session.prompt("/tech-lead handoff");
 	await outerDone.promise;
 	assert.equal(sessions.length, count + 1);
 	assert.deepEqual(errors, []);
@@ -93,7 +93,7 @@ for (const count of [1, 3]) test(`Pi ${VERSION}: ${count} Native handoff${count 
 	const finalEntries = sessions.at(-1).sessionManager.getEntries();
 	assert.deepEqual(finalEntries.filter(e => e.type === "custom" && e.customType === "planner-only-handoff-chain").map(e => e.data.count), count === 1 ? [0] : [count - 2, count - 1]);
 	assert.equal(finalEntries.filter(e => e.type === "custom_message" && String(e.content).includes("brief was not sent")).length, 0);
-	await runtime.session.prompt("/planner-only handoff");
+	await runtime.session.prompt("/tech-lead handoff");
 	assert.equal(sessions.length, count + 1, "a later command must request a fresh brief, not resend an old one");
 	for (const brief of briefs) {
 		const received = sessions.flatMap(s => s.sessionManager.getEntries()).filter(e => e.type === "message" && e.message.role === "user" && JSON.stringify(e.message.content).includes(brief));

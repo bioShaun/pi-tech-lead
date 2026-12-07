@@ -37,7 +37,7 @@ function harness(options = {}) {
 			pi: {
 				setModel: async (next) => { if (failRestore) { failRestore = false; throw new Error("restore failed"); } model = next; return true; },
 				setThinkingLevel: (next) => { thinking = next; },
-				sendUserMessage: (message) => { if (message === "/planner-only handoff" && failQueue) { failQueue = false; throw new Error("queue failed"); } commands.push(message); },
+				sendUserMessage: (message) => { if (message === "/tech-lead handoff" && failQueue) { failQueue = false; throw new Error("queue failed"); } commands.push(message); },
 				appendEntry: (customType, data) => { entries.push({ type: "custom", customType, data }); },
 			},
 			git: options.git ?? noGit, host: { sessionFile: () => "/sessions/source.jsonl", sendMessage: (message) => notes.push(message) },
@@ -112,7 +112,7 @@ try {
 		h.current.settled();
 		assert.match(h.notes.at(-1).content, /dispatch failed/);
 		h.current.settled();
-		assert.equal(h.commands.filter(command => command === "/planner-only handoff").length, 0, "failed queue is manual-only");
+		assert.equal(h.commands.filter(command => command === "/tech-lead handoff").length, 0, "failed queue is manual-only");
 		await h.current.command("handoff", h.ctx);
 		const delivered = user ? h.sent[0] : h.editor[0];
 		assert.ok(delivered?.includes(brief), "manual retry delivers the retained brief according to its origin");

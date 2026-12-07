@@ -325,7 +325,7 @@ export function renderNativeRoleWidgetLine(snapshot: NativeChildSnapshot, theme:
 	return truncateAnsi(candidates.at(-1)!, width);
 }
 
-/** Multiline per-role breakdown appended to `/planner-only status` in Native mode. */
+/** Multiline per-role breakdown appended to `/tech-lead status` in Native mode. */
 export function formatNativeRoleStatusBlock(snapshot: NativeChildSnapshot | undefined): string {
 	if (!snapshot) return "";
 	if (snapshot.roles.length === 0) {

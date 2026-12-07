@@ -1,7 +1,7 @@
 {
-  "name": "pi-planner-only",
+  "name": "pi-tech-lead",
   "version": "0.9.0-lite.0",
-  "description": "Planner-only Pi extension: Root plans and reviews, cheaper subagents do the work",
+  "description": "Role-routed Pi extension on pi-subagents: Root orchestrates, read-only architect plans on demand, cheaper subagents execute and review",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -9,7 +9,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/bioShaun/pi-planner-only.git"
+    "url": "git+https://github.com/bioShaun/pi-tech-lead.git"
   },
   "keywords": [
     "pi-package",
@@ -32,6 +32,8 @@
     "host.ts",
     "status-color.ts",
     "native-role-bar.ts",
+    "native-setup.ts",
+    "scripts/setup-native.mjs",
     "subagent-artifacts.ts",
     "subagent-delegation-contract.ts"
   ],
@@ -43,12 +45,12 @@
   "pi-subagents": {
     "agents": ["./agents"]
   },
-  "pi-planner-only": {
+  "pi-tech-lead": {
     "piSubagents": ">=0.70 <1",
     "piHost": "1.7.0"
   },
   "scripts": {
-    "test": "node --test isolated-release.test.mjs && node --experimental-strip-types contract.test.mjs && node --experimental-strip-types git.test.mjs && node --experimental-strip-types reviewer-git.test.mjs && node --experimental-strip-types reviewer-git-runtime.test.mjs && node --experimental-strip-types delegate.test.mjs && node --experimental-strip-types host.test.mjs && node --experimental-strip-types host-runtime.test.mjs && node --experimental-strip-types handoff.test.mjs && node --experimental-strip-types status-color.test.mjs && node --experimental-strip-types --test native-role-bar.test.mjs && node --experimental-strip-types index.test.mjs && node --experimental-strip-types --test native-handoff.test.mjs && node --experimental-strip-types --test native-handoff-runtime.test.mjs && node --experimental-strip-types env-isolation.test.mjs",
+    "test": "node --test isolated-release.test.mjs && node --experimental-strip-types contract.test.mjs && node --experimental-strip-types git.test.mjs && node --experimental-strip-types reviewer-git.test.mjs && node --experimental-strip-types reviewer-git-runtime.test.mjs && node --experimental-strip-types delegate.test.mjs && node --experimental-strip-types host.test.mjs && node --experimental-strip-types host-runtime.test.mjs && node --experimental-strip-types handoff.test.mjs && node --experimental-strip-types status-color.test.mjs && node --experimental-strip-types --test native-role-bar.test.mjs && node --experimental-strip-types --test native-setup.test.mjs && node --experimental-strip-types index.test.mjs && node --experimental-strip-types --test native-handoff.test.mjs && node --experimental-strip-types --test native-handoff-runtime.test.mjs && node --experimental-strip-types env-isolation.test.mjs",
     "typecheck": "tsc --noEmit",
     "test:release": "npm run typecheck && npm test",
     "test:release:isolated": "node scripts/test-release-isolated.mjs",

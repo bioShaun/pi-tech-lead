@@ -199,7 +199,7 @@ export class RootHandoff {
 	}
 
 	schedule(params: { brief: string; progress?: string; cwd?: string }, ctx: ExtensionContext) {
-		if (this.#runtime.mode() === "off") return result("Handoff unavailable: planner-only mode is inactive.", false);
+		if (this.#runtime.mode() === "off") return result("Handoff unavailable: tech-lead mode is inactive.", false);
 		if (!ctx.hasUI) return result("Handoff refused: a UI session is required.", false);
 		const reason = this.#refusal(params.brief);
 		if (reason) return result(`Handoff refused: ${reason}`, false);
@@ -271,7 +271,7 @@ export class RootHandoff {
 		const cmd = raw.toLowerCase();
 		if (cmd === "handoff-status") {
 			if (this.#runtime.mode() !== "native") {
-				ctx.ui.notify("handoff status requires planner-only Native mode", "warning");
+				ctx.ui.notify("handoff status requires tech-lead Native mode", "warning");
 				return true;
 			}
 			const revision = this.#revision;
@@ -287,7 +287,7 @@ export class RootHandoff {
 			if (cmd !== "handoff-mode") {
 				const value = cmd.slice("handoff-mode ".length).trim();
 				if (value !== "off" && value !== "confirm" && value !== "auto") {
-					ctx.ui.notify("Usage: /planner-only handoff-mode [off|confirm|auto]", "warning");
+					ctx.ui.notify("Usage: /tech-lead handoff-mode [off|confirm|auto]", "warning");
 					return true;
 				}
 				mkdirSync(dirname(HANDOFF_PREFERENCE), { recursive: true });
@@ -304,7 +304,7 @@ export class RootHandoff {
 		}
 		if (cmd !== "handoff" && !cmd.startsWith("handoff ")) return false;
 		if (this.#runtime.mode() === "off" && !this.#pending) {
-			ctx.ui.notify("handoff requires planner-only Native or Lite mode", "warning");
+			ctx.ui.notify("handoff requires tech-lead Native or Lite mode", "warning");
 			return true;
 		}
 		if (!this.#pending) {
@@ -323,10 +323,10 @@ export class RootHandoff {
 	settled(): void {
 		if (this.#runtime.mode() === "off") return;
 		if (!this.#pending || this.#pending.manualOnly || this.#scheduleInFlight === this.#pending) return;
-		try { this.#runtime.pi.sendUserMessage("/planner-only handoff", { expandPromptTemplates: true }); }
+		try { this.#runtime.pi.sendUserMessage("/tech-lead handoff", { expandPromptTemplates: true }); }
 		catch {
 			this.#defer(this.#pending);
-			this.#runtime.host.sendMessage({ customType: "planner-only-handoff", content: "[planner-only] Handoff dispatch failed; run /planner-only handoff to retry, or /planner-only handoff drop to discard it. Root's next handoff call will replace this brief.", display: true });
+			this.#runtime.host.sendMessage({ customType: "planner-only-handoff", content: "[planner-only] Handoff dispatch failed; run /tech-lead handoff to retry, or /tech-lead handoff drop to discard it. Root's next handoff call will replace this brief.", display: true });
 		}
 	}
 
@@ -340,7 +340,7 @@ export class RootHandoff {
 		if (this.#pending && (!this.#pending.manualOnly || this.#dispatching || this.#scheduleInFlight === this.#pending)) return "one is already pending.";
 		const threshold = loadConfig().contextWarnTokens;
 		if (!this.#requested && handoffMode() === "off") {
-			return "the user did not request a handoff and self-initiated handoff is off (enable it with /planner-only handoff-mode confirm|auto, or PI_PLANNER_ONLY_HANDOFF). Continue in this session, or suggest the user run /planner-only handoff at a task boundary.";
+			return "the user did not request a handoff and self-initiated handoff is off (enable it with /tech-lead handoff-mode confirm|auto, or PI_PLANNER_ONLY_HANDOFF). Continue in this session, or suggest the user run /tech-lead handoff at a task boundary.";
 		}
 		if (!this.#requested && (this.#runtime.activity.rootContext ?? 0) <= threshold) {
 			return `your context is about ${formatTokens(this.#runtime.activity.rootContext ?? 0)} tokens, below the ${formatTokens(threshold)} threshold, and the user did not request a handoff. Continue the work in this session.`;
@@ -359,7 +359,7 @@ export class RootHandoff {
 			const model = ctx.model;
 			if (!model) {
 				this.#defer(handoff);
-				ctx.ui.notify("handoff refused: the current model cannot be identified; run /planner-only handoff to retry, or /planner-only handoff drop to discard it. Root's next handoff call will replace this brief.", "warning");
+				ctx.ui.notify("handoff refused: the current model cannot be identified; run /tech-lead handoff to retry, or /tech-lead handoff drop to discard it. Root's next handoff call will replace this brief.", "warning");
 				return;
 			}
 			handoff.selection = { provider: model.provider, id: model.id, ...(ctx.thinkingLevel === undefined ? {} : { thinkingLevel: String(ctx.thinkingLevel) }) };
@@ -381,7 +381,7 @@ export class RootHandoff {
 			if (!stillOwned()) { if (this.#revision === revision && this.#pending === handoff) this.deactivate(); return; }
 			if (activity !== "idle") {
 				this.#defer(handoff);
-				ctx.ui.notify(`handoff refused: Native activity is ${activity}; run /planner-only handoff to retry or /planner-only handoff drop to discard. Root's next handoff call will replace this brief.`, "warning");
+				ctx.ui.notify(`handoff refused: Native activity is ${activity}; run /tech-lead handoff to retry or /tech-lead handoff drop to discard. Root's next handoff call will replace this brief.`, "warning");
 				return;
 			}
 		}
@@ -401,7 +401,7 @@ export class RootHandoff {
 				const ownerPending = owner ? owner.#pending : undefined;
 				ownsReplacement = () => !!owner && activeHandoff === owner && owner.#revision === ownerRevision && owner.#inputRevision === ownerInputRevision && owner.#pending === ownerPending;
 				try {
-					rctx.ui.notify("planner-only: handoff from previous session", "info");
+					rctx.ui.notify("tech-lead: handoff from previous session", "info");
 					if (!owner || owner.#runtime.mode() !== handoff.sourceMode) throw new Error("source mode was not restored");
 					const selection = handoff.selection;
 					if (!selection) throw new Error("source model selection is missing");
@@ -436,7 +436,7 @@ export class RootHandoff {
 					owner.#defer({ ...handoff, selection: handoff.selection });
 					if (delivery === "pending") owner.#writeChain(base);
 					const status = delivery === "sending" ? `handoff delivery could not be confirmed (${reason}); check the session before retrying to avoid a duplicate` : `handoff settings could not be restored (${reason}); brief was not sent`;
-					const notice = `${status}. Run /planner-only handoff to retry, or /planner-only handoff drop to discard it. Root's next handoff call will replace this brief.`;
+					const notice = `${status}. Run /tech-lead handoff to retry, or /tech-lead handoff drop to discard it. Root's next handoff call will replace this brief.`;
 					try { rctx.ui.notify(notice, "warning"); }
 					catch { owner.#runtime.host.sendMessage({ customType: "planner-only-handoff", content: `[planner-only] ${notice}`, display: true }); }
 				}
@@ -444,7 +444,7 @@ export class RootHandoff {
 			if (result?.cancelled && delivery === "pending") {
 				if (activeHandoff !== this) return;
 				this.#defer(handoff);
-				ctx.ui.notify("handoff cancelled; run /planner-only handoff to retry, or /planner-only handoff drop to discard it. Root's next handoff call will replace this brief.", "warning");
+				ctx.ui.notify("handoff cancelled; run /tech-lead handoff to retry, or /tech-lead handoff drop to discard it. Root's next handoff call will replace this brief.", "warning");
 			} else this.deactivate();
 		} catch (error) {
 			if (delivery !== "pending" || activeHandoff !== (replacementOwner ?? this) || (ownsReplacement && !ownsReplacement())) return;
@@ -452,7 +452,7 @@ export class RootHandoff {
 			liveHandoff.#defer(handoff);
 			const reason = error instanceof Error ? error.message : String(error);
 			try {
-				ctx.ui.notify(`handoff failed (${reason}); run /planner-only handoff to retry, or /planner-only handoff drop to discard it. Root's next handoff call will replace this brief.`, "warning");
+				ctx.ui.notify(`handoff failed (${reason}); run /tech-lead handoff to retry, or /tech-lead handoff drop to discard it. Root's next handoff call will replace this brief.`, "warning");
 			} catch {
 				// Session replacement invalidates the old command context.
 			}

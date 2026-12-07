@@ -23,7 +23,7 @@ const installed = JSON.parse(readFileSync(new URL("../package.json", hostEntry),
 assert.equal(installed.version, "1.7.0", "host runtime tests require the target Pi 1.7.0 installation");
 assert.equal(manifest.devDependencies[hostPackage], installed.version);
 assert.equal(manifest.peerDependencies[hostPackage], installed.version);
-assert.equal(manifest["pi-planner-only"].piHost, installed.version);
+assert.equal(manifest["pi-tech-lead"].piHost, installed.version);
 assert.equal(manifest.engines.node, installed.engines.node);
 
 console.log(`host-runtime.test: host declarations and installed types aligned at ${installed.version}`);

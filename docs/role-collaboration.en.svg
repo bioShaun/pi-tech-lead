@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1000" width="1280" height="1000" role="img" aria-labelledby="title desc">
+  <title id="title">Role collaboration in pi-tech-lead (Native mode)</title>
+  <desc id="desc">User to Root to either a direct local path or an on-demand role route through scout, architect, worker and reviewer, converging on Root verification and delivery, with a busy-aware handoff guardrail.</desc>
+
+  <defs>
+    <filter id="card" x="-10%" y="-10%" width="120%" height="135%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#d97706"/>
+    </marker>
+    <style>
+      .bg { fill: #f8fafc; }
+      .frame { fill: none; stroke: #e2e8f0; stroke-width: 1; }
+      .card { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1; filter: url(#card); }
+      .card-strong { fill: #ffffff; stroke: #64748b; stroke-width: 1.5; filter: url(#card); }
+      .pill { fill: #eef2ff; stroke: #c7d2fe; stroke-width: 1; }
+      .guard { fill: #fffbeb; stroke: #d97706; stroke-width: 1.5; stroke-dasharray: 2 5; stroke-linecap: round; }
+      .deliver { fill: #0f172a; filter: url(#card); }
+      text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+      .t-title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .t-node { font-size: 16px; font-weight: 600; fill: #0f172a; }
+      .t-role { font-size: 17px; font-weight: 700; }
+      .t-body { font-size: 13px; fill: #334155; }
+      .t-note { font-size: 12px; fill: #64748b; }
+      .t-small { font-size: 11px; fill: #64748b; }
+      .t-accent { font-size: 13px; font-weight: 600; fill: #2563eb; }
+      .t-pill { font-size: 13px; font-weight: 700; fill: #3730a3; }
+      .t-pill-sub { font-size: 11px; fill: #4338ca; }
+      .t-guard { font-size: 14px; font-weight: 700; fill: #b45309; }
+      .t-guard-sub { font-size: 12px; fill: #92400e; }
+      .t-deliver { font-size: 17px; font-weight: 700; fill: #ffffff; }
+      .t-legend { font-size: 12px; fill: #475569; }
+      .line { fill: none; stroke: #64748b; stroke-width: 1.6; }
+      .line-dash { fill: none; stroke: #94a3b8; stroke-width: 1.6; stroke-dasharray: 6 5; }
+      .line-dot { fill: none; stroke: #d97706; stroke-width: 1.6; stroke-dasharray: 2 5; stroke-linecap: round; }
+    </style>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1280" height="1000" rx="18"/>
+  <rect class="frame" x="0.5" y="0.5" width="1279" height="999" rx="18"/>
+
+  <!-- User -->
+  <rect class="card" x="565" y="36" width="150" height="54" rx="27"/>
+  <text class="t-node" x="640" y="70" text-anchor="middle">User</text>
+  <path class="line" d="M640 90 L640 116" marker-end="url(#arrow)"/>
+
+  <!-- Root -->
+  <rect class="card-strong" x="420" y="120" width="440" height="100" rx="14"/>
+  <text class="t-title" x="640" y="152" text-anchor="middle">Root</text>
+  <text class="t-note" x="640" y="176" text-anchor="middle">mid-tier orchestrator</text>
+  <text class="t-accent" x="640" y="200" text-anchor="middle">Split · Dispatch · Verify</text>
+
+  <!-- Split -->
+  <path class="line" d="M640 220 L640 248"/>
+  <path class="line" d="M210 248 L830 248"/>
+  <path class="line" d="M210 248 L210 274" marker-end="url(#arrow)"/>
+  <path class="line" d="M830 248 L830 274" marker-end="url(#arrow)"/>
+
+  <!-- Left branch: clear and local -->
+  <rect class="card" x="60" y="278" width="300" height="60" rx="12"/>
+  <text class="t-node" x="210" y="314" text-anchor="middle">Clear &amp; local</text>
+  <path class="line" d="M210 338 L210 378" marker-end="url(#arrow)"/>
+
+  <rect class="card" x="60" y="382" width="300" height="96" rx="12"/>
+  <text class="t-node" x="210" y="418" text-anchor="middle">Do it directly</text>
+  <text class="t-note" x="210" y="442" text-anchor="middle">context already in hand · no investigation</text>
+  <text class="t-note" x="210" y="461" text-anchor="middle">new script / criteria change excluded</text>
+
+  <path class="line" d="M210 478 L210 897 L536 897" marker-end="url(#arrow)"/>
+
+  <!-- Right branch: complex task -->
+  <rect class="card" x="680" y="278" width="300" height="60" rx="12"/>
+  <text class="t-node" x="830" y="314" text-anchor="middle">Complex task</text>
+  <path class="line" d="M830 338 L830 352"/>
+
+  <rect class="pill" x="650" y="352" width="360" height="46" rx="23"/>
+  <text class="t-pill" x="830" y="371" text-anchor="middle">Route by role on demand</text>
+  <text class="t-pill-sub" x="830" y="389" text-anchor="middle">via pi-subagents · not a fixed pipeline</text>
+
+  <path class="line-dash" d="M830 398 L830 712"/>
+  <path class="line-dash" d="M830 502 L800 502" marker-end="url(#arrow)"/>
+  <path class="line-dash" d="M830 502 L860 502" marker-end="url(#arrow)"/>
+  <path class="line-dash" d="M830 650 L800 650" marker-end="url(#arrow)"/>
+  <path class="line-dash" d="M830 650 L860 650" marker-end="url(#arrow)"/>
+
+  <!-- scout -->
+  <rect class="card" x="440" y="440" width="360" height="124" rx="12"/>
+  <rect x="440" y="440" width="6" height="124" rx="3" fill="#64748b"/>
+  <circle cx="480" cy="482" r="22" fill="#f1f5f9"/>
+  <g transform="translate(480,482)" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round">
+    <circle cx="-2" cy="-2" r="7"/>
+    <path d="M3 3 L9 9"/>
+  </g>
+  <text class="t-role" x="514" y="488" fill="#334155">scout</text>
+  <text class="t-body" x="464" y="526">Locate &amp; gather context</text>
+  <text class="t-note" x="464" y="546">first when paths unknown</text>
+
+  <!-- architect -->
+  <rect class="card" x="860" y="440" width="360" height="124" rx="12"/>
+  <rect x="860" y="440" width="6" height="124" rx="3" fill="#2563eb"/>
+  <circle cx="900" cy="482" r="22" fill="#eff6ff"/>
+  <g transform="translate(900,482)" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round">
+    <rect x="-9" y="-8" width="18" height="16" rx="2"/>
+    <path d="M-5 -3 H5 M-5 1 H5 M-5 5 H1"/>
+  </g>
+  <text class="t-role" x="934" y="488" fill="#1d4ed8">architect</text>
+  <rect x="1122" y="468" width="84" height="22" rx="11" fill="#dbeafe"/>
+  <text class="t-small" x="1164" y="483" text-anchor="middle" fill="#1d4ed8" font-weight="700">packaged</text>
+  <text class="t-body" x="884" y="526">Strong planner · plan contract</text>
+  <text class="t-note" x="884" y="546">tool budget 25/35 · R1/R2 revisions</text>
+
+  <!-- worker -->
+  <rect class="card" x="440" y="588" width="360" height="124" rx="12"/>
+  <rect x="440" y="588" width="6" height="124" rx="3" fill="#7c3aed"/>
+  <circle cx="480" cy="630" r="22" fill="#f5f3ff"/>
+  <g transform="translate(480,630)" fill="none" stroke="#7c3aed" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M-7 -5 L-12 0 L-7 5"/>
+    <path d="M7 -5 L12 0 L7 5"/>
+    <path d="M3 -8 L-3 8"/>
+  </g>
+  <text class="t-role" x="514" y="636" fill="#6d28d9">worker</text>
+  <text class="t-body" x="464" y="674">Implement &amp; test one deliverable</text>
+  <text class="t-note" x="464" y="694">short Approach · friction hands back to Root</text>
+
+  <!-- reviewer -->
+  <rect class="card" x="860" y="588" width="360" height="124" rx="12"/>
+  <rect x="860" y="588" width="6" height="124" rx="3" fill="#e11d48"/>
+  <circle cx="900" cy="630" r="22" fill="#fff1f2"/>
+  <g transform="translate(900,630)" fill="none" stroke="#e11d48" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M0 -9 L8 -6 V1 C8 5 4 8 0 9 C-4 8 -8 5 -8 1 V-6 Z"/>
+    <path d="M-3 0 L-1 2 L3 -2"/>
+  </g>
+  <text class="t-role" x="934" y="636" fill="#be123c">reviewer</text>
+  <text class="t-body" x="884" y="674">Read-only review · git_review</text>
+  <text class="t-note" x="884" y="694">2-round stop-loss · no bash/edit/write</text>
+
+  <!-- Merge -->
+  <path class="line" d="M830 712 L830 768" marker-end="url(#arrow)"/>
+  <rect class="card-strong" x="660" y="772" width="340" height="60" rx="12"/>
+  <text class="t-node" x="830" y="808" text-anchor="middle">Root verifies diff &amp; tests</text>
+  <path class="line" d="M830 832 L830 897 L744 897" marker-end="url(#arrow)"/>
+
+  <!-- Deliver -->
+  <rect class="deliver" x="540" y="870" width="200" height="54" rx="27"/>
+  <text class="t-deliver" x="640" y="903" text-anchor="middle">Deliver</text>
+
+  <!-- Handoff guardrail -->
+  <path class="line-dot" d="M860 170 L896 170" marker-end="url(#arrow-amber)"/>
+  <rect class="guard" x="900" y="120" width="320" height="100" rx="12"/>
+  <text class="t-guard" x="1060" y="154" text-anchor="middle">Context ≥ threshold → handoff</text>
+  <text class="t-guard-sub" x="1060" y="180" text-anchor="middle">busy-aware: defer while children run</text>
+  <text class="t-small" x="1060" y="200" text-anchor="middle" fill="#a16207">fresh session starts from the brief</text>
+
+  <!-- Legend -->
+  <path class="line" d="M400 958 L452 958"/>
+  <text class="t-legend" x="462" y="962">main path</text>
+  <path class="line-dash" d="M580 958 L632 958"/>
+  <text class="t-legend" x="642" y="962">routed on demand (optional)</text>
+  <path class="line-dot" d="M860 958 L912 958"/>
+  <text class="t-legend" x="922" y="962">guardrail · may be omitted</text>
+</svg>

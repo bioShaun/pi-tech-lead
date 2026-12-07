@@ -485,7 +485,7 @@ const modelWithoutThinking = (model) => model?.replace(thinkingSuffix, "");
 	assert.ok(Array.isArray(rpcWidget?.content) && rpcWidget.content.length === 1);
 	assert.match(rpcWidget.content[0], /reviewer\(1\).*27%tok 70%\$/);
 	assert.match(rpcWidget.content[0], /worker\(1\).*73%tok 30%\$/);
-	await commands.get("planner-only").handler("status", plannerCtx);
+	await commands.get("tech-lead").handler("status", plannerCtx);
 	assert.match(notes.at(-1), /reviewer: 1 run .*27%\).*70%\)/);
 	assert.match(notes.at(-1), /worker: 1 run .*73%\).*30%\)/);
 	await handlers.get("message_end")({ message: { role: "assistant", usage: { input: 2 } } }, plannerCtx);
