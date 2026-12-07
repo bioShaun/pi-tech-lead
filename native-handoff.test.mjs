@@ -383,3 +383,56 @@ test("status notification failure after reply does not reject the command", asyn
 	await reply(data({}));
 	await assert.doesNotReject(pending);
 });
+
+test("Native context warning is busy-aware and emits one idle notice once subagents finish", async () => {
+	const h = harness();
+	await h.handlers.get("session_start")({ reason: "new" }, h.ctx);
+	h.setResponse(data({ fleet: { ...status.fleet, totalActive: 1 } }));
+	await h.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 200000, output: 1 } } }, h.ctx);
+	let warnings = h.notices.filter(x => x.customType === "planner-only-context");
+	assert.equal(warnings.length, 1);
+	assert.match(warnings[0].content, /do NOT call the handoff tool yet/);
+	assert.doesNotMatch(warnings[0].content, /prepare a complete handoff brief/);
+	await h.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 200000, output: 1 } } }, h.ctx);
+	assert.equal(h.notices.filter(x => x.customType === "planner-only-context").length, 1, "repeated busy message_end must not duplicate warning");
+
+	h.setResponse(data({ fleet: { ...status.fleet, totalActive: 0 } }));
+	h.events.emit("subagent:async-complete", { sessionId: "source", runId: "child-1" });
+	await new Promise(resolve => setImmediate(resolve));
+	warnings = h.notices.filter(x => x.customType === "planner-only-context");
+	assert.equal(warnings.length, 2);
+	assert.match(warnings[1].content, /prepare a complete handoff brief/);
+
+	h.events.emit("subagent:async-complete", { sessionId: "source", runId: "child-2" });
+	await h.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 200000, output: 1 } } }, h.ctx);
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(h.notices.filter(x => x.customType === "planner-only-context").length, 2, "idle warning must not repeat after busy clears");
+});
+
+for (const action of ["reset", "shutdown", "session-change"]) test(`pending context busy probe ignores late reply after ${action}`, async () => {
+	const h = harness();
+	await h.handlers.get("session_start")({ reason: "new" }, h.ctx);
+	const reply = heldReply(h);
+	const pending = h.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 200000, output: 1 } } }, h.ctx);
+	await new Promise(resolve => setImmediate(resolve));
+	if (action === "shutdown") await h.handlers.get("session_shutdown")({}, h.ctx);
+	else if (action === "session-change") h.sessionId("other");
+	else await h.handlers.get("session_start")({ reason: "new" }, h.ctx);
+	await reply(data({ fleet: { ...status.fleet, totalActive: 1 } }));
+	await pending;
+	assert.equal(h.notices.filter(x => x.customType === "planner-only-context").length, 0);
+});
+
+for (const clearedBy of ["below-threshold", "compact"]) test(`busy context warning state clears on ${clearedBy}`, async () => {
+	const h = harness();
+	await h.handlers.get("session_start")({ reason: "new" }, h.ctx);
+	h.setResponse(data({ fleet: { ...status.fleet, totalActive: 1 } }));
+	await h.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 200000, output: 1 } } }, h.ctx);
+	assert.equal(h.notices.filter(x => x.customType === "planner-only-context").length, 1);
+	if (clearedBy === "compact") await h.handlers.get("session_compact")({}, h.ctx);
+	else await h.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 50000, output: 1 } } }, h.ctx);
+	h.setResponse(data({ fleet: { ...status.fleet, totalActive: 0 } }));
+	h.events.emit("subagent:async-complete", { sessionId: "source", runId: "child-1" });
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(h.notices.filter(x => x.customType === "planner-only-context").length, 1, "cleared busy state must not emit a stale idle warning");
+});

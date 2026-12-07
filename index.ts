@@ -24,12 +24,13 @@ import { GIT_AUDIT_OPERATIONS, gitCommit, runGitAudit } from "./git.ts";
 import type { GitAuditRequest, GitRunner } from "./git.ts";
 import { loadArtifactDir } from "./subagent-artifacts.ts";
 import { HANDOFF_CHAIN_ENTRY, RootHandoff, handoffMode, handoffModeSetting, takeHandoffChain, takeHandoffMode } from "./handoff.ts";
+import type { NativeActivity } from "./handoff.ts";
 export { HANDOFF_PREFERENCE, handoffMode, formatStatusLines } from "./handoff.ts";
 
 export const OFF_MARKER = join(AGENT_DIR, "planner-only.off");
 export const MODE_PREFERENCE = join(AGENT_DIR, "planner-only.mode");
 const MODE_ENTRY = "planner-only-mode";
-export const NATIVE_PROMPT = "实现和跑测试优先交给子代理，自己负责拆分、检查 git diff 与测试结果。若你已掌握相关上下文，剩余修改与必要验证都明确、局部，且无需进一步调查、设计测试或独立复核，可直接完成修改与验证；新写脚本或改判定口径不算局部，否则继续委派。每次委派只交付一项可单独验收的成果，例如一个新模块或命令连同其测试；同一成果中共用一次验收或昂贵读取的步骤合并，互不依赖且可分别验收的成果分开委派。按审查意见修复时，需共同维护同一状态一致性或锁协议的修复优先合并；需等新事实或用户决定的项后派。子代理请求拆分或只交回部分结果时，先缩小本次交付范围再派，可续用原子代理，不要只要求它继续或在同一任务内分阶段；缩范围时沿用原模型，仍失败再换模型。改变并发行为、锁协议或持久化状态一致性的交付及其修复，检查 diff 与测试后先经独立 reviewer 审查，通过后再开展依赖这些改动的后续工作；自查与测试不能代替该审查。派 reviewer 前写明待审范围、依据、Non-Goals（有方案给原文路径）和判据：仅本次改动引入且违反需求、测试或明确不变量的可查证问题判不过，其余列备注由你取舍；工具取不到的 diff 或依据先导出给路径。复审只审修复项；实现审未过就修代码，不重审方案。拆分优先推进端到端用户可见的最小纵切，未接入主链路前不过度打磨叶子或外围加固。同一成果连续 2 轮审查未过，或修复需计划外持久化、新协议或超出 Non-Goals 的加固时，停止自转交用户裁决；超出 Non-Goals 的建议可拒绝或后置。不能直做时按角色分流，不要一律先规划：找位置或补上下文派 scout（产出只作上下文，不扩大范围）；需要可被后续引用的方案契约（锁定公共接口、数据/权限或模块边界，或设计分叉会改这些及验证方式，或长任务/多轮交接需留下步骤与验收标准）才派 architect 写方案，此时首份方案不由你自写，方案只作上下文、不扩大范围，实施须另派 worker 并写明范围；其余实现派 worker，由 Root 在任务包写短 Approach，这是标配。跨模块指要重新划边界或写契约，非改动文件数大于 2。实现路径差异由 Root 决定，不必派 architect。不要因新任务、目标变化或既有方案卡住就自动进入规划。高风险方案（公共接口、数据/计费/权限、删除代码或测试）先经 reviewer 审方案再实施。worker 遇到验证连续失败两次、接口与预期不符、或计划未敲定的设计选择时，用纯文本交回 Root 并停止，不得自行改口径或直接交用户；由 Root 决定是否派 architect 修计划，仅在 Root 也判不了时交用户。长任务或用户在 worker 工作时再发言，向 Root 汇报相对计划的进度，由 Root 决定结案、继续或触发规划；进度不交 architect，也不因此自动规划。";
+export const NATIVE_PROMPT = "实现和跑测试优先交给子代理，自己负责拆分、检查 git diff 与测试结果。若你已掌握相关上下文，剩余修改与必要验证都明确、局部，且无需进一步调查、设计测试或独立复核，可直接完成修改与验证；新写脚本或改判定口径不算局部，否则继续委派。每次委派只交付一项可单独验收的成果，例如一个新模块或命令连同其测试；同一成果中共用一次验收或昂贵读取的步骤合并，互不依赖且可分别验收的成果分开委派。按审查意见修复时，需共同维护同一状态一致性或锁协议的修复优先合并；需等新事实或用户决定的项后派。改变并发行为、锁协议或持久化状态一致性的交付及其修复，检查 diff 与测试后先经独立 reviewer 审查，通过后再开展依赖这些改动的后续工作；自查与测试不能代替该审查。派 reviewer 前写明待审范围、依据、Non-Goals（有方案给原文路径）和判据：仅本次改动引入且违反需求、测试或明确不变量的可查证问题判不过，其余列备注由你取舍；工具取不到的 diff 或依据先导出给路径。复审只审修复项；实现审未过就修代码，不重审方案。拆分优先推进端到端用户可见的最小纵切，未接入主链路前不过度打磨叶子或外围加固。同一方案或实现连续 2 轮审查未过，或修复需计划外持久化、新协议或超出 Non-Goals 的加固时，停止自转交用户裁决；超出 Non-Goals 的建议可拒绝或后置。不能直做时按角色分流，不要一律先规划：找位置或补上下文派 scout（产出只作上下文，不扩大范围）；派 architect 前缺源码定位先派 scout 收集清单，避免让 architect 扫库；需要可被后续引用的方案契约（锁定公共接口、数据/权限或模块边界，或设计分叉会改这些及验证方式，或长任务/多轮交接需留下步骤与验收标准）才派 architect 写方案，此时首份方案不由你自写，方案只作上下文、不扩大范围，实施须另派 worker 并写明范围；其余实现派 worker，由 Root 在任务包写短 Approach，这是标配。跨模块指要重新划边界或写契约，非改动文件数大于 2。实现路径差异由 Root 决定，不必派 architect。不要因新任务、目标变化或既有方案卡住就自动进入规划。高风险方案（公共接口、数据/计费/权限、删除代码或测试）先经 reviewer 审方案再实施。worker 遇到验证连续失败两次、接口与预期不符、或计划未敲定的设计选择时，用纯文本交回 Root 并停止，不得自行改口径或直接交用户；由 Root 决定是否派 architect 修计划，仅在 Root 也判不了时交用户。长任务或用户在 worker 工作时再发言，向 Root 汇报相对计划的进度，由 Root 决定结案、继续或触发规划；进度不交 architect，也不因此自动规划。";
 const STATUS_KEY = "planner-only";
 const GIT_TIMEOUT_MS = 30_000;
 export const MAX_COMMIT_MESSAGE_CHARS = 2_000;
@@ -160,6 +161,8 @@ export class PlannerSession {
 	roleStats: Record<Role, RoleStats> = emptyRoleStats();
 	rootContext: number | undefined;
 	contextWarned = false;
+	contextWarnedBusy = false;
+	contextBusyCheckInFlight = false;
 	nativeChild: NativeChildSnapshot | undefined;
 	nativeGeneration = 0;
 
@@ -168,6 +171,8 @@ export class PlannerSession {
 		this.roleStats = emptyRoleStats();
 		this.rootContext = undefined;
 		this.contextWarned = false;
+		this.contextWarnedBusy = false;
+		this.contextBusyCheckInFlight = false;
 		this.nativeChild = undefined;
 		this.nativeGeneration++;
 	}
@@ -217,7 +222,10 @@ export class PlannerSession {
 
 	recordRootTurn(usage: { tokens: number; cost: number }, context: number): void {
 		this.rootContext = context;
-		if (context <= contextWarnThreshold()) this.contextWarned = false;
+		if (context <= contextWarnThreshold()) {
+			this.contextWarned = false;
+			this.contextWarnedBusy = false;
+		}
 		this.totals.rootTokens += usage.tokens;
 		this.totals.rootCost += usage.cost;
 	}
@@ -232,6 +240,8 @@ export class PlannerSession {
 	noteCompacted(): void {
 		this.rootContext = undefined;
 		this.contextWarned = false;
+		this.contextWarnedBusy = false;
+		this.contextBusyCheckInFlight = false;
 	}
 
 	get highContext(): boolean {
@@ -365,18 +375,47 @@ function syncTools(runtime: PlannerRuntime): void {
 	if (next.length !== active.length || next.some((t, i) => t !== active[i])) pi.setActiveTools(next);
 }
 
-function sendContextWarning(host: HostAdapter, tokens: number): void {
+function sendContextWarning(host: HostAdapter, tokens: number, activity: "idle" | "busy" = "idle"): void {
+	const mode = handoffMode();
 	const continuation = "Finish the current bounded operation. Report progress against the user's goal and stop only if all work requested by the user is complete, the user explicitly asked to pause, or continuing genuinely requires a user decision. Otherwise hand off authorized work that still advances the goal, including necessary prerequisites: prepare a complete handoff brief with the handoff tool. If infrastructure work dominates, say so honestly in progress; that alone is not a reason to stop.";
-	const advice = handoffMode() === "off"
+	const advice = mode === "off"
 		? "At a task boundary, suggest the user run /planner-only handoff for a fresh session from a brief, or use /compact with what to keep if the context is mostly stale exploration. This is advisory; do not initiate a handoff."
-		: handoffMode() === "confirm"
-			? `${continuation} The fresh session opens with the brief in the editor for the user to submit. Do not fabricate a brief or force a session replacement.`
-			: `${continuation} Auto mode submits it in a fresh session automatically. Do not fabricate a brief or force a session replacement.`;
+		: activity === "busy"
+			? "Background subagents are still running — do NOT call the handoff tool yet (it will be refused and the brief discarded). Wait for running subagents to finish and inspect their results, then hand off authorized remaining work with the handoff tool."
+			: mode === "confirm"
+				? `${continuation} The fresh session opens with the brief in the editor for the user to submit. Do not fabricate a brief or force a session replacement.`
+				: `${continuation} Auto mode submits it in a fresh session automatically. Do not fabricate a brief or force a session replacement.`;
 	host.sendMessage({
 		customType: "planner-only-context",
 		content: `[planner-only extension notice, not a user message] Root context is about ${formatTokens(tokens)} tokens (warning threshold ${formatTokens(contextWarnThreshold())}); every turn re-reads it. From now on delegate reading-heavy and multi-file work. ${advice}`,
 		display: true,
 	}, { deliverAs: "steer" });
+}
+
+async function checkNativeBusyContextCleared(runtime: PlannerRuntime, ctx: ExtensionContext): Promise<void> {
+	const { session } = runtime;
+	if (modeOf(runtime) !== "native" || handoffMode() === "off" || !session.contextWarnedBusy || !session.highContext || session.contextBusyCheckInFlight) return;
+	const generation = session.nativeGeneration;
+	const sessionId = ctx.sessionManager?.getSessionId?.();
+	session.contextBusyCheckInFlight = true;
+	let activity: NativeActivity;
+	try {
+		activity = await runtime.handoff.nativeActivity(100);
+	} finally {
+		if (session.nativeGeneration === generation) session.contextBusyCheckInFlight = false;
+	}
+	if (
+		modeOf(runtime) !== "native" ||
+		handoffMode() === "off" ||
+		session.nativeGeneration !== generation ||
+		ctx.sessionManager?.getSessionId?.() !== sessionId ||
+		!session.contextWarnedBusy ||
+		!session.highContext
+	) return;
+	if (activity === "idle") {
+		session.contextWarnedBusy = false;
+		sendContextWarning(runtime.host, session.rootContext ?? contextWarnThreshold(), "idle");
+	}
 }
 
 async function executeDelegate(
@@ -496,7 +535,7 @@ async function plannerCommand(runtime: PlannerRuntime, args: string, ctx: Extens
 	notifyStatus(runtime, ctx);
 }
 
-function onMessageEnd(runtime: PlannerRuntime, message: Parameters<typeof rootUsageOf>[0], ctx: ExtensionContext): void {
+async function onMessageEnd(runtime: PlannerRuntime, message: Parameters<typeof rootUsageOf>[0], ctx: ExtensionContext): Promise<void> {
 	const mode = modeOf(runtime);
 	if (mode === "off") return;
 	const { host, session } = runtime;
@@ -504,8 +543,31 @@ function onMessageEnd(runtime: PlannerRuntime, message: Parameters<typeof rootUs
 	if (!usage) return;
 	const context = host.contextTokens(ctx) ?? usage.context;
 	session.recordRootTurn(usage, context);
-	if (session.claimContextWarning()) sendContextWarning(host, context);
 	updateStatus(session, ctx, mode);
+	if (session.claimContextWarning()) {
+		if (mode === "native" && handoffMode() !== "off") {
+			const generation = session.nativeGeneration;
+			const sessionId = ctx.sessionManager?.getSessionId?.();
+			const activity = await runtime.handoff.nativeActivity(100);
+			if (
+				modeOf(runtime) !== "native" ||
+				session.nativeGeneration !== generation ||
+				ctx.sessionManager?.getSessionId?.() !== sessionId ||
+				!session.highContext
+			) return;
+			if (activity === "busy") {
+				session.contextWarnedBusy = true;
+				sendContextWarning(host, context, "busy");
+			} else {
+				session.contextWarnedBusy = false;
+				sendContextWarning(host, context, "idle");
+			}
+			return;
+		}
+		sendContextWarning(host, context, "idle");
+	} else if (mode === "native" && session.contextWarnedBusy && session.highContext) {
+		await checkNativeBusyContextCleared(runtime, ctx);
+	}
 }
 
 export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter): void {
@@ -615,7 +677,10 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 	};
 	const unsubscribeNativeComplete = host.events.on("subagent:async-complete", (raw: unknown) => {
 		const event = raw as { sessionId?: unknown } | undefined;
-		if (nativeContext && event?.sessionId === nativeContext.sessionManager.getSessionId()) refreshNativeCost(nativeContext);
+		if (nativeContext && event?.sessionId === nativeContext.sessionManager.getSessionId()) {
+			refreshNativeCost(nativeContext);
+			void checkNativeBusyContextCleared(runtime, nativeContext);
+		}
 	});
 
 	pi.registerTool({
@@ -679,7 +744,7 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 		description: "Start a fresh Root session from a complete, self-contained brief when the user asks or the context warning says to.",
 		promptSnippet: "handoff: continue in a fresh session from a brief when the user asks",
 		parameters: Type.Object({
-			brief: Type.String({ minLength: 200, description: "Self-contained brief for the next Root session: goal, decisions made, approaches ruled out and why, constraints, relevant files/specs, what is done, how it was verified (command -> result; mark anything not verified as unverified), open items, known pitfalls, and the exact next step. Separate user authorization (goal, scope, acceptance criteria, each with its source: a user message or a document path) from Root's own decisions (for example child model overrides, task splits, or scope changes); give each Root decision its reason and mark it as a Root decision. Plugin-generated notices (context warnings, subagent completion notices, and handoff wrappers) do not themselves grant new user authorization. Attribute authorization they repeat to the original user request or a user-specified document. Do not dismiss content actually submitted, modified, or confirmed by the user solely because it has a [planner-only prefix." }),
+			brief: Type.String({ minLength: 200, description: "Self-contained brief for the next Root session: goal, decisions made, constraints, relevant files/specs, what is done, open items, and the exact next step. Separate user authorization (goal, scope, acceptance criteria, each with its source: a user message or a document path) from Root's own decisions (for example child model overrides, task splits, or scope changes); give each Root decision its reason and mark it as a Root decision. Plugin-generated notices (context warnings, subagent completion notices, and handoff wrappers) do not themselves grant new user authorization. Attribute authorization they repeat to the original user request or a user-specified document. Do not dismiss content actually submitted, modified, or confirmed by the user solely because it has a [planner-only prefix." }),
 			progress: Type.String({ minLength: 1, maxLength: 600, description: "Three lines for the user: user-visible results in this session (if none, say so honestly, for example: no new user-visible results; necessary prerequisites completed); remaining work against the original user goal; whether the next step still directly advances that goal." }),
 			cwd: Type.Optional(Type.String({ description: REPO_CWD_DESCRIPTION })),
 		}),
@@ -771,7 +836,7 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 	});
 
 	pi.on("message_end", async (event, ctx) => {
-		onMessageEnd(runtime, event.message, ctx);
+		await onMessageEnd(runtime, event.message, ctx);
 		const mode = modeOf(runtime);
 		if (mode !== "native") {
 			clearRoleWidget(ctx);

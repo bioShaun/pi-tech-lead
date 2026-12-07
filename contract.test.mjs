@@ -186,6 +186,8 @@ const modelWithoutThinking = (model) => model?.replace(thinkingSuffix, "");
 				"威胁模型边界",
 				"本次改动前已存在的行为",
 				"审查判据",
+				"不要全仓广扫",
+				"增量勘误",
 			]) if (!definition.includes(required)) errors.push(`missing ${required}`);
 			return errors;
 		};
@@ -197,11 +199,25 @@ const modelWithoutThinking = (model) => model?.replace(thinkingSuffix, "");
 		assert.ok(architectContractErrors(swappedArchitectHeadings).some((error) => error.includes("out of order")), "architect contract guard must catch validation/steps order inversion");
 		assert.ok(architectContractErrors(architectDefinition.replace("隐藏意图", "")).length > 0, "architect contract guard must catch a missing omission self-check");
 		assert.ok(architectContractErrors(architectDefinition.replace("威胁模型边界", "")).length > 0, "architect contract guard must catch a missing threat-model boundary in Non-Goals");
+		assert.ok(architectContractErrors(architectDefinition.replace("不要全仓广扫", "")).length > 0, "architect contract guard must catch a missing exploration guardrail");
+		const architectToolBudgetError = (definition) => {
+			const match = definition.match(/^toolBudget:\s*(.+)$/m);
+			if (!match) return "missing toolBudget";
+			let parsed;
+			try { parsed = JSON.parse(match[1]); }
+			catch { return "invalid toolBudget JSON"; }
+			if (!Number.isInteger(parsed?.soft) || !Number.isInteger(parsed?.hard) || parsed.soft !== 25 || parsed.hard !== 35) {
+				return "unexpected architect toolBudget bounds";
+			}
+			return undefined;
+		};
+		assert.equal(architectToolBudgetError(architectDefinition), undefined, "architect must declare soft=25 hard=35 toolBudget");
+		assert.ok(architectToolBudgetError(architectDefinition.replace(/^toolBudget:.*\n/m, "")), "toolBudget guard must reject missing toolBudget");
 		const dispatchSpec = readFileSync(resolve(".scratch", "native-root-dispatch", "spec.md"), "utf8");
 		const dispatchSpecErrors = (spec) => {
 			const errors = [];
 			for (const required of [
-				"现 1,198 字符",
+				"现 1,176 字符",
 				"architect 写方案契约",
 				"architect 访谈纪律",
 				"contact_supervisor",
@@ -262,6 +278,24 @@ const modelWithoutThinking = (model) => model?.replace(thinkingSuffix, "");
 		const architectWithBash = await contractFor("architect", { cwd: faultProject });
 		assert.ok(architectWithBash.tools.effectiveAllowlist.includes("bash"), "fault fixture must parse with bash");
 		assert.throws(() => assertArchitectTools(architectWithBash.tools.effectiveAllowlist), /architect must have only its read-only tools/);
+		const budgetRemovedPackage = join(dir, "architect-budget-removed");
+		mkdirSync(join(budgetRemovedPackage, "agents"), { recursive: true });
+		writeFileSync(join(budgetRemovedPackage, "package.json"), JSON.stringify({ name: "architect-budget-removed", "pi-subagents": { agents: ["./agents"] } }));
+		writeFileSync(join(budgetRemovedPackage, "agents", "architect.md"), architectDefinition.replace(/^toolBudget:.*\n/m, ""));
+		writeFileSync(join(config, "settings.json"), JSON.stringify({ packages: [budgetRemovedPackage] }));
+		const budgetRemovedProject = join(dir, "project-budget-removed");
+		mkdirSync(budgetRemovedProject);
+		const architectWithoutBudget = await contractFor("architect", { cwd: budgetRemovedProject });
+		assert.notEqual(architectWithoutBudget.agent.definitionDigest, architect.agent.definitionDigest, "toolBudget must affect pi-subagents agent definitionDigest");
+		const budgetBadPackage = join(dir, "architect-budget-bad");
+		mkdirSync(join(budgetBadPackage, "agents"), { recursive: true });
+		writeFileSync(join(budgetBadPackage, "package.json"), JSON.stringify({ name: "architect-budget-bad", "pi-subagents": { agents: ["./agents"] } }));
+		writeFileSync(join(budgetBadPackage, "agents", "architect.md"), architectDefinition.replace(/^toolBudget:.*$/m, "toolBudget: {invalid"));
+		writeFileSync(join(config, "settings.json"), JSON.stringify({ packages: [budgetBadPackage] }));
+		const budgetBadProject = join(dir, "project-budget-bad");
+		mkdirSync(budgetBadProject);
+		const badBudgetResult = await preflight("architect", { cwd: budgetBadProject });
+		assert.equal(badBudgetResult.ok, false, "invalid toolBudget frontmatter must fail pi-subagents preflight");
 	} finally {
 		process.env.PI_CODING_AGENT_DIR = join(costFixture, "agent");
 		rmSync(dir, { recursive: true, force: true });

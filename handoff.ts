@@ -96,7 +96,7 @@ export function takeHandoffChain(): number | undefined {
 	return count;
 }
 const result = (text: string, ok: boolean) => ({ content: [{ type: "text" as const, text }], details: { ok } });
-type NativeActivity = "idle" | "busy" | "unknown (timeout after 3s)" | "unknown (transport error)" | "unknown (failure reply)" | "unknown (invalid response)";
+export type NativeActivity = "idle" | "busy" | "unknown (timeout after 3s)" | `unknown (timeout after ${number}ms)` | "unknown (transport error)" | "unknown (failure reply)" | "unknown (invalid response)";
 const record = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const nonnegativeInteger = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const terminalStates = new Set(["complete", "failed", "partial", "paused", "stopped", "rejected"]);
@@ -237,7 +237,12 @@ export class RootHandoff {
 		return this.#scheduled(replacing);
 	}
 
-	async #nativeActivity(): Promise<NativeActivity> {
+	/** Read-only check of Native subagent activity for advisory warnings and handoff guards. */
+	nativeActivity(timeoutMs = 3000): Promise<NativeActivity> {
+		return this.#nativeActivity(timeoutMs);
+	}
+
+	async #nativeActivity(timeoutMs = 3000): Promise<NativeActivity> {
 		const events = this.#runtime.host.events;
 		return new Promise((resolve) => {
 			const requestId = randomUUID();
@@ -250,7 +255,8 @@ export class RootHandoff {
 				try { unsubscribe?.(); } catch { /* A transport cleanup failure must not strand the query. */ }
 				resolve(state);
 			};
-			const timer = setTimeout(() => finish("unknown (timeout after 3s)"), 3000);
+			const timeoutLabel: NativeActivity = timeoutMs === 3000 ? "unknown (timeout after 3s)" : `unknown (timeout after ${timeoutMs}ms)`;
+			const timer = setTimeout(() => finish(timeoutLabel), timeoutMs);
 			try {
 				unsubscribe = events.on(`subagents:rpc:v1:reply:${requestId}`, (raw: unknown) => { try { finish(nativeStatusActivity(raw, requestId)); } catch { finish("unknown (invalid response)"); } });
 				if (done) { try { unsubscribe?.(); } catch { /* Already resolved. */ } return; }

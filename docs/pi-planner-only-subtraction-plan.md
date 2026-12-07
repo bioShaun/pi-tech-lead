@@ -25,6 +25,8 @@
 
 2026-12-01（#63–#65）：建议保留现行 Native 验收与独立审查规则。[S2 逐轮诊断](../.scratch/stage3-orchestration-polish/issues/63-s2-root-turn-diagnosis.md)定位了等待期间的查询和施工期间的重复检查。[S3n 生产配对结果](stage3-s3n-paired-results-2026-12-01.md)中，两次完整 Native 均未出现这两种触发条件，首轮还出现了一次应独立审查的改动由 Root 直接完成的流程偏离。两项精简候选的收益均待证。
 
+2026-12-07（`#03` / `#04` / `#07` 双机取证与台账清理）：对本机（15 会话）+ 4090（49 会话）在 `2026-11-30`–`2026-12-07 12:45` CST 的 64 个活跃 Root 会话（100% Native）及 401 次子代理运行完成只读离线扫描，按用户指令对 4 行 `2026-12-15` 到期暂定项定案（撤回 `84e3519`、部分撤回 `f363b30`、保留 `8db3e6c` 与 `e44bdef`），并补录阶段三指标指针及两项新机制（忙态感知上下文提醒、`architect` 探索工具预算）。详见 [04 取证汇总](../.scratch/stage3-orchestration-polish/issues/04-stage3-session-evidence-scan.md)。
+
 | 机制 | 提交/PR | 来源 issue | §0 回答类型 | 证据指针 | 建议处置 | 最终处置 |
 |---|---|---|---|---|---|---|
 | per-call `timeoutSeconds` | 0ea2671 / #32；d1ee6b3 / #33 | #35 | 无 | issue #35；`docs/adr/0008-default-execution-wall-clock-ten-minutes.md:4`；`CONTEXT.md:42-43`。ADR 0008:4 写「heavy-worker envelope not revived」并加注允许单次 `timeoutSeconds`；最长 24h 的单次时限是否等于复活 envelope，待用户裁定 | 暂定-待证 | 保留（用户 2026-11-16）；ADR 0008:4 已写明只覆盖单次 `timeoutMs`，token 与取消限制不变，不算复活 envelope |
@@ -37,19 +39,21 @@
 | `test:release:isolated` 与 host 1.4.0 / Node 引擎 pin | 7085aac / #38 | #40 | 无 | issue #40 | 保留-仅工程 | 保留（用户 2026-11-16） |
 | Root prompt / 批处理重写 | 7085aac / #38 | #40 | 无 | issue #40；`docs/planner-optimization-plan-2026-10-26.md` | 保留-仅工程 | 保留（用户 2026-11-16：不安排 bench，由 1,500 字符上限把关） |
 | handoff retention / origin | 53499d7 / #42 | #43 | 防事故（真实发生） | issue #43；`.scratch/handoff-retention-origin/spec.md`「问题」1–2（旧简报堵住新简报）；`docs/superpowers/specs/2026-10-30-native-handoff-chain-convergence-design.md:19`、`:23` | 保留-已证明 | 保留（用户 2026-11-16） |
-| brief 字段扩展 | 84e3519 | #43 | 无 | issue #43；`index.ts:620`。2026-11-27 增量：新窗口 33 次 handoff 中 10 次 brief 含 ruled out / pitfall / unverified / 已排除 / 未验证，23 次不含（旧期 29 / 114，比例未改善）；含词样本都是「未验证」状态词，不是已排除路线 / 坑栏目；没有「brief 写了已排除路线，新会话因此没重走」的片段 | 建议撤回（到期：字段大多不填且无挡重走实例） | 暂定（用户 2026-11-16：2026-12-15 前无证据则撤回，见 #54） |
-| Native local-task 例外 | 8db3e6c | #43 | 无 | issue #43。2026-11-27 增量：新窗口 11 个 native 根会话是 1–3 次编辑且零子代理、3 个 ≥8 次编辑且零子代理（旧期 26 / 5）；逐条看过，多是 Root 写咨询答复、进度笔记与配置小改，既无「省掉一次委派且无返工」的干净片段，也无借例外做本该委派的大改动的反例 | 建议保留-仅工程（用法真实；撤回会把明确局部的活也强制委派，与 lite 目标相反；但仍无轮次 / 成本测量） | 暂定（用户 2026-11-16：2026-12-15 前无证据则撤回，见 #54） |
+| brief 字段扩展 | 84e3519 | #43 | 无 | issue #43；`index.ts:682`。2026-11-27 增量：33 次中 10 次含词且均非挡重走；2026-12-07 双机 11-30~12-07：28 次 handoff 仅 9 次含词（7 次仅「未验证」状态词、2 次「踩坑」，0 例挡重走） | 已撤回（从 `handoff.brief` 移除 `approaches ruled out` / `command -> result` / `unverified` / `known pitfalls`） | 已撤回（用户 2026-12-07） |
+| Native local-task 例外 | 8db3e6c | #43 | 无 | issue #43。2026-11-27 增量：11 个 1–3 次编辑且零子代理；2026-12-07 双机 11-30~12-07：11 个无子代理会话中 1 个 1–3 次编辑、0 个 ≥4 次编辑越界大改 | 保留-仅工程（用法真实，零越界大改） | 保留（用户 2026-12-07） |
 | auto handoff 链上限 | be287c3 | #46 | 防事故（真实发生） | issue #46；`docs/superpowers/specs/2026-10-30-native-handoff-chain-convergence-design.md:5`、`:36`（SSR 会话链：11 个 Root、9 次无用户输入的自动交接） | 保留-已证明 | 保留（用户 2026-11-16） |
 | 必填 progress 与停止措辞 | c335408、f1c64d4 | #46 | 无 | issue #46；日志取证：落地后 99/99 次 handoff 带具体进度（#54） | 保留-仅工程 | 保留（用户 2026-11-16，依据 #54 日志取证） |
-| Native 任务粒度 | f363b30 | #46 | 无 | issue #46。2026-11-27 增量：新窗口 0 次 INCOMPLETE（全期唯一一次「落地后」命中是小节标题误报，见 2026-11-16 取证）；落地 28 天里机制前提（子代理只交回部分结果）没有再现 | 建议撤回（到期：0 次触发，无法验证收益） | 暂定（用户 2026-11-16：2026-12-15 前无证据则撤回，见 #54） |
-| 先合并依赖性 review / 并发修复 | e44bdef | #46 | 无 | issue #46。2026-11-27 增量：新窗口 56 次引用「独立 reviewer」，但 0 次 reviewer 任务真在审锁 / 并发——全库 20 次关键词命中里，11 次真正提到锁 / 并发的都在 2026-10-02～10-10（早于 e44bdef 落地），新窗口 9 次是 `target-id-trace` 里 `race` 的误报；无「审查在依赖工作开工前抓到并发 / 锁缺陷」的片段 | 建议保留-仅工程（规则被引用但从未命中目标；操作者全局 `AGENTS.md` 已强制同一口径，插件侧撤回并不改变实际行为，留作观察） | 暂定（用户 2026-11-16：2026-12-15 前无证据则撤回，见 #54） |
+| Native 任务粒度 | f363b30 | #46 | 无 | issue #46。2026-11-27 增量：新窗口 0 次 INCOMPLETE；2026-12-07 双机 11-30~12-07：0 / 275 次 worker 触发 `INCOMPLETE` 部分交回 | 部分撤回（撤回零触发的「部分结果缩范围」子句，释放 75 字符；保留「一项一派」原则） | 部分撤回（用户 2026-12-07） |
+| 先合并依赖性 review / 并发修复 | e44bdef | #46 | 无 | issue #46。2026-11-27 增量：0 次真实并发审查；2026-12-07 双机 12-02~12-07：8 个关键词命中且表面未审会话逐条核查为 0 确认漏审（均为否定约束/uv.lock/ML 迁移误报或工作流含审） | 保留-仅工程（全局 `AGENTS.md` 同口径，保留约束并发交付审查） | 保留（用户 2026-12-07） |
 | reviewer `git_review` | 157e51fd | #49 | 防事故（真实发生） | issue #49；`.scratch/reviewer-git-tool/log.md:181`（A15：审查 116,538 字节的范围，超出 `base` 内联 32 KiB 上限） | 保留-已证明 | 保留（用户 2026-11-16） |
 | explorer 共享锁 | f2fe050 | #28 | 无 | `docs/adr/0012-explorer-read-only-is-prompt-enforced.md`；`delegate.ts:54` | 保留-仅工程 | 保留（用户 2026-11-16） |
-| Native 按角色分流（scout / oracle / worker） | 07f776f / #55 | 未注明（cloud backlog 2） | 无 | `index.ts` `NATIVE_PROMPT`；判断表 `.scratch/native-root-dispatch/spec.md` 第 1–3 节；本行由 #55/#56 的 main review 补记，随本 docs PR 在 #54 留言请用户裁定。两条提示把 `NATIVE_PROMPT` 从 565 增到 1,125 字符，现由 `index.test.mjs` 的 1,200 字符上限断言（含故障注入）守住 | 暂定-待证 | 待用户 |
-| Native 再规划条件与执行摩擦交回 Root | ef87a05 / #56 | 未注明（cloud backlog 2，基于 #55） | 无 | `index.ts` `NATIVE_PROMPT`；`.scratch/native-root-dispatch/spec.md` 第 2、4 节。纯提示与任务包约定：不解析报告、不新增角色或工具、不每轮自动规划 | 暂定-待证 | 待用户 |
-| Native oracle 访谈分工、可续用方案与规划期门闩（仅 spec 约定） | #60 | 未注明（cloud backlog 2，基于 #56） | 无 | `.scratch/native-root-dispatch/spec.md` 第 2、5–7 节；纯判断表与任务包约定，未改动 `NATIVE_PROMPT`（仍 1,125 字符，上限 1,200）或运行时代码；`oracle` 保持只读不直连用户、由 Root 负责提问/落盘/勾选步骤，以及 `handoff` 对应 `relevant files/specs` + `exact next step`；待本机试用并由用户裁定；后续 6a3834f 与 ff477a2 已将该表方案契约角色统一切为 architect 并下沉至 agents/architect.md（NATIVE_PROMPT 现 1,167 字符） | 暂定-待证 | 待用户 |
-| `architect` agent | — | — | 无 | pi-subagents 内置 `agents/oracle.md` 定位为依赖 fork 上下文的一致性顾问，但本机 `settings.json` 将其设为 `fresh`，旧版 `NATIVE_PROMPT` 又让它编写方案契约，角色和上下文由此错位。现由本包 `agents/architect.md` 承接此职责；2026-11-29 隔离合成试跑（6 轮 Native）已端到端验证只读六节验证先行模板与 `contact_supervisor(need_decision)` 往返，但日常真实会话中减少 Root 轮次或防住高代价事故的自然窗口证据仍待 `.scratch/stage3-orchestration-polish/issues/04` 取证 | 暂定-待证 | 待用户 |
+| Native 按角色分流（scout / oracle / worker） | 07f76f / #55 | 未注明（cloud backlog 2） | 无 | `index.ts` `NATIVE_PROMPT`；判断表 `.scratch/native-root-dispatch/spec.md` 第 1–3 节；2026-12-07 双机取证见 [04 取证汇总](../.scratch/stage3-orchestration-polish/issues/04-stage3-session-evidence-scan.md)（Root 占比 41.5% tok / 54.4% $，已补 `scout` 先于 `architect` 收集清单条款） | 暂定-待证 | 待用户 |
+| Native 再规划条件与执行摩擦交回 Root | ef87a05 / #56 | 未注明（cloud backlog 2，基于 #55） | 无 | `index.ts` `NATIVE_PROMPT`；`.scratch/native-root-dispatch/spec.md` 第 2、4 节；2026-12-07 双机取证：`worker` `contact_supervisor` 交回 125 / 275（45.5%），抽检均为真冲突/真边界问题 | 暂定-待证 | 待用户 |
+| Native oracle 访谈分工、可续用方案与规划期门闩（仅 spec 约定） | #60 | 未注明（cloud backlog 2，基于 #56） | 无 | `.scratch/native-root-dispatch/spec.md` 第 2、5–7 节；2026-12-07 双机取证：28/28 handoff 简报带方案/spec 引用，plan `reviewer` 21 次（`BLOCK` 11 / `PASS` 10）；`NATIVE_PROMPT` 现 1,176 字符 | 暂定-待证 | 待用户 |
+| `architect` agent | — | — | 无 | 本包 `agents/architect.md`；2026-12-07 双机取证：31 次（17 会话）耗 $129.36（均价 $4.17，占总费 19.0%，多起 60–105 轮扫库及 1 起 30 分钟超时；同期 `scout` 25 次仅 $0.52），已加 `toolBudget`（25/35）与前置 `scout` 约束待下一窗口复核 | 暂定-待证 | 待用户 |
 | Native 分角色 token/cost 占比条与状态明细 | — | `.scratch/stage3-orchestration-polish/issues/05` | 无 | 消费 `pi-subagents` 既有 `cost` v1 RPC 返回的 `children[]` 与 `unresolvedAsyncChildren`；仅在 Native 模式挂载 `belowEditor` 单行双比例条（同时展示各角色 `%tok` 与 `%$`）并在 `/planner-only status` 输出分角色下界，`setStatus` 单行与 Lite 模式保持不变；不占用 `NATIVE_PROMPT` 字符 | 保留-仅工程 | 待用户 |
+| `planner-only-context` Native 忙态感知与空闲补提醒 | 本次优化 #1 | — | 防事故（真实发生） | `index.ts`、`handoff.ts`、`native-handoff.test.mjs`；双机 11-30~12-07 共 7 / 7 次 `handoff` `refused_busy` 丢简报均在收到 200k 预警后 1–2 步内立即发生；改为忙态先止损、空闲补提醒，不放宽双重忙态锁 | 保留-已证明 | 待用户 |
+| `architect` 探索工具预算（`toolBudget` 25/35）与增量修订约束 | 本次优化 #2 | — | 无（降费/防超时） | `agents/architect.md`、`index.ts` `NATIVE_PROMPT`、`contract.test.mjs`；双机 11-30~12-07 `architect` 均价 $4.17、单次高达 105 轮并出现 30 分钟超时，下窗口复核降费与超时清零效果 | 暂定-待证 | 待用户 |
 
 ## 1. 现状规模
 

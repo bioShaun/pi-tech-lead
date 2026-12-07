@@ -1,10 +1,10 @@
 # Native Root 派工判断表
 
-状态：第 1–4 节中与 `NATIVE_PROMPT` 相同的浓缩规则已写入 `NATIVE_PROMPT`；本文件保留完整判断表，供对照和试用，不是插件源码。第 3 节末尾的大范围 diff 分层验收试用约定、第 2 节可续用方案形态与第 5–7 节（architect 访谈与落盘分工、规划期门闩、任务包约定）只写在本表，不写入 `NATIVE_PROMPT`（现 1,198 字符，测试上限 1,200），也不改变运行时行为。
+状态：第 1–4 节中与 `NATIVE_PROMPT` 相同的浓缩规则已写入 `NATIVE_PROMPT`；本文件保留完整判断表，供对照和试用，不是插件源码。第 3 节末尾的大范围 diff 分层验收试用约定、第 2 节可续用方案形态与第 5–7 节（architect 访谈与落盘分工、规划期门闩、任务包约定）只写在本表，不写入 `NATIVE_PROMPT`（现 1,176 字符，测试上限 1,200），也不改变运行时行为。
 
 基线：原表 `908c624`（2026-11-20），本次修订对照 `56b6338`（2026-11-28）；早期版本对照 [OpenCode Crew `agents/root.md`](https://github.com/bioShaun/opencode-crew/blob/main/agents/root.md) 与 [architect.md](https://github.com/bioShaun/opencode-crew/blob/main/agents/architect.md)，并按仓库监护 bot 对实际口径的说明修订（提示词要求的跳过条件，加上仓库 `plans/` 用途；不能给出线上跳过比例）。第 2 节再规划条件与第 4 节摩擦/进度交回，对照 [Antigravity Orchestrator](https://antigravity.google/docs/models/) 的「同一会话里规划与执行如何交接」（不是 Swarm / Teamwork / Boost），并按本仓库口径改写：规划由 Root 按需触发，不每轮自动规划，进度汇报对象是 Root 不是 oracle。第 2 节可续用方案与第 5–6 节，对照 [OmO v5.1.84 编排指南](https://github.com/code-yeongyu/oh-my-openagent/blob/v5.1.84/docs/guide/orchestration.md) 的规划访谈、方案可续用与规划期审查门闩，按本仓库口径改写：不采用粘性 `/ulw-plan`、每条消息先规划、`.omo/boulder.json`、空闲自动续跑或 Team mode，也不新增角色或工具。
 
-角色用 pi-subagents 的 `scout` / `worker` / `reviewer` 与本包 `architect`。`architect` 承担方案契约撰写与修订；pi-subagents 内置 `oracle` 仅保留作按需决策一致性顾问，不承担方案契约起草。本表补充、不替代 `NATIVE_PROMPT` 已有条款：本地例外、一项一派、缩范围时沿用原模型、并发/锁/持久化一致性先经独立审查、最小纵切、同一成果连续 2 轮审查未过则交用户。
+角色用 pi-subagents 的 `scout` / `worker` / `reviewer` 与本包 `architect`。`architect` 承担方案契约撰写与修订；pi-subagents 内置 `oracle` 仅保留作按需决策一致性顾问，不承担方案契约起草。本表补充、不替代 `NATIVE_PROMPT` 已有条款：本地例外、一项一派、缺源码定位先 `scout` 再 `architect`、并发/锁/持久化一致性先经独立审查、最小纵切、同一方案或实现连续 2 轮审查未过则交用户。
 
 ## 1. 先判断：直接做还是委派
 
@@ -51,15 +51,15 @@
 
 方案由 **Root** 写入后一任 Root 读得到的文档里（例如本次工作目录下的 markdown），并在每步按 diff 与验证输出验收后勾选已完成项（`- [ ]` → `- [x]`；续接会话的 Root 仍须对照 `git status`/`git log` 核验，不盲信勾选框）。交接（handoff）时，Root 在 handoff 简报的相关文件/方案（`relevant files/specs`）与下一步（`exact next step`）、以及后续 worker 任务包的 `Approach` 中指向这份方案及剩余未勾选步骤，按剩余步骤继续；不要因为换了会话就再派一次 architect。只有方案缺失、目标变了、或当前方案不行时，才由 Root 显式再派 architect。不要做 `.omo/boulder.json` 或任何插件解析的任务账本，也不要做空闲自动续跑。
 
-引用真实文件和符号，不要写易失效的精确行号。architect 必读材料最多 3 份；够做第一版决策就先把方案骨架文本交回 Root 落盘，再补细节，避免步数用尽后空交付。这是用法，不是派工条件。
+引用真实文件和符号，不要写易失效的精确行号。architect 必读材料最多 3 份，并受 `toolBudget`（`soft: 25, hard: 35`）限制；禁止全仓广扫，缺定位信息时退回 Root 先派 `scout` 收集路径清单；方案修订（R1/R2）只做针对复审阻塞项的增量勘误，禁止整仓重读。够做第一版决策就先把方案骨架文本交回 Root 落盘，再补细节，避免步数用尽后空交付。这是用法，不是派工条件。
 
 ## 3. 派工与止损（与 NATIVE_PROMPT 一致）
 
 - 一次委派只交付一项可单独验收的成果；共用一次验收或昂贵读取的步骤合并，互不依赖且可分别验收的成果分开。
 - 拆分优先推进端到端用户可见的最小纵切，未接入主链路前不过度打磨叶子。
-- 子代理只交回部分结果或请求拆分时：先缩小范围再派，可续用同一子代理；缩范围时沿用原模型，仍失败再换模型。不要只要求它继续，或在同一任务内分阶段。
+- 派 `architect` 前缺源码定位先派 `scout` 收集清单，避免让 `architect` 扫库。
 - 按 diff 和检查输出验收，不把子代理自称「完成」当作验收。
-- 同一成果连续 2 轮审查未过，或修复需计划外持久化、新协议或超出 Non-Goals 的加固时，停止自转并交回用户。
+- 同一方案或实现连续 2 轮审查未过，或修复需计划外持久化、新协议或超出 Non-Goals 的加固时，停止自转并交回用户。
 
 验收 diff 时按规模分层，不改变「Root 按真实 diff 与检查输出验收，不信子代理自述」的前提：小范围改动由 Root 直接读取完整 diff 与测试输出；跨多文件或大体积改动（例如 `git diff --stat` 显示范围较大或 diff 超过 `32 KiB`）时，Root 先看 `git diff --stat` 与测试退出码，再委派挂载了 `reviewer-git.ts`（`git_review` 只读分页工具，并通过 `scripts/check-reviewer-config.mjs` 校验）的独立 reviewer 通读全部分页，返回带文件与符号定位的审查报告；Root 只定点展开可疑切片与关键接口核实，不把 reviewer 报告当作免检。
 
