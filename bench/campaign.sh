@@ -14,10 +14,12 @@ while (($#)); do
   esac
 done
 [[ $REPS =~ ^[1-9][0-9]*$ && $PARALLEL =~ ^[1-9][0-9]*$ ]] || { echo 'reps and parallel must be positive integers' >&2; exit 2; }
-# Each run gets up to MAX_ATTEMPTS tries; failed attempts go to void/ and only the last one writes STOP.
+# Each run gets up to MAX_ATTEMPTS tries; attempts requesting retry go to void/.
 MAX_ATTEMPTS=${BENCH_MAX_ATTEMPTS:-2}; RETRY_DELAY=${BENCH_RETRY_DELAY:-30}; RUN_TIMEOUT=${BENCH_RUN_TIMEOUT:-3600}
 [[ $RUN_TIMEOUT =~ ^[1-9][0-9]*$ ]] || { echo 'BENCH_RUN_TIMEOUT must be a positive integer' >&2; exit 2; }
 [[ $MAX_ATTEMPTS =~ ^[1-9][0-9]*$ && $RETRY_DELAY =~ ^[0-9]+$ ]] || { echo 'BENCH_MAX_ATTEMPTS must be a positive integer and BENCH_RETRY_DELAY a non-negative integer' >&2; exit 2; }
+if (( MAX_ATTEMPTS > 5 )); then echo "WARN BENCH_MAX_ATTEMPTS=$MAX_ATTEMPTS exceeds 5" >&2; fi
+if (( 10#$RETRY_DELAY > 1800 )); then echo "WARN BENCH_RETRY_DELAY=$RETRY_DELAY exceeds 1800" >&2; fi
 if [[ $TASKS_CSV == @* ]]; then
   SUITE_NAME=${TASKS_CSV#@}
   TASKS_CSV=$(python3 - "$ROOT/bench/suites.json" "$SUITE_NAME" <<'PY'
@@ -32,14 +34,28 @@ PY
   ) || exit 2
 fi
 IFS=, read -r -a TASKS <<< "$TASKS_CSV"; IFS=, read -r -a ARMS <<< "$ARMS_CSV"
-OUT=/project/tmp/ppo-bench/results/$NAME; mkdir -p "$OUT"
+for task in "${TASKS[@]}"; do
+  [[ -f $ROOT/bench/tasks/$task.json ]] || { echo "missing task: $task" >&2; exit 2; }
+done
+for arm in "${ARMS[@]}"; do
+  [[ -f $ROOT/bench/arms/$arm.json ]] || { echo "missing arm: $arm" >&2; exit 2; }
+done
+OUT=/project/tmp/ppo-bench/results/$NAME
+LOG=$OUT/campaign.log; CAMPAIGN_FILE=$OUT/campaign.json; GENERATED_LANES=$OUT/lanes
+if (( DRY )); then
+  LOG=/dev/null; CAMPAIGN_FILE=/dev/null
+  GENERATED_LANES=$(mktemp -d "${TMPDIR:-/tmp}/ppo-campaign-preview.XXXXXX")
+  trap 'rm -rf -- "$GENERATED_LANES"' EXIT
+else
+  mkdir -p "$OUT"
+fi
 HAS_WORKTREE=$(python3 - "$ROOT" "${ARMS[@]}" <<'PY'
 import json, pathlib, sys
 root=pathlib.Path(sys.argv[1])
 for name in sys.argv[2:]:
     try: arm=json.loads((root/'bench'/'arms'/f'{name}.json').read_text())
     except (OSError,ValueError): continue
-    if arm.get('pluginRef') == 'WORKTREE': print('yes'); break
+    if (arm.get('mode', 'lite') == 'lite' or arm.get('loadPlugin') is True) and arm.get('pluginRef') == 'WORKTREE': print('yes'); break
 else: print('no')
 PY
 )
@@ -55,24 +71,24 @@ PY
 )
   fi
   if [[ $HAS_WORKTREE == yes && -z $worktree_sha ]]; then
-    echo 'WARNING: resumed campaign has no worktreeSha; WORKTREE arms will use legacy behavior' | tee -a "$OUT/campaign.log"
+    echo 'WARNING: resumed campaign has no worktreeSha; WORKTREE arms will use legacy behavior' | tee -a "$LOG"
   fi
 elif [[ $HAS_WORKTREE == yes ]]; then
   dirty_status=0
   python3 "$ROOT/bench/worktree-dirty.py" "$ROOT" || dirty_status=$?
   if (( dirty_status > 1 )); then echo "Cannot check worktree runtime changes (status $dirty_status)" >&2; exit 2; fi
   if (( dirty_status == 1 )); then
-    echo 'REFUSED: plugin source changes are present; commit or discard them before creating a WORKTREE campaign' | tee -a "$OUT/campaign.log" >&2
+    echo 'REFUSED: plugin source changes are present; commit or discard them before creating a WORKTREE campaign' | tee -a "$LOG" >&2
     exit 2
   fi
   worktree_sha=$sha
 fi
 if (( RESUME )); then
-  if [[ -f $OUT/STOP && $DRY == 0 ]]; then mv "$OUT/STOP" "$OUT/STOP.$(date +%Y%m%dT%H%M%S)"; echo "renamed STOP for resume" | tee -a "$OUT/campaign.log"; fi
+  if [[ -f $OUT/STOP && $DRY == 0 ]]; then mv "$OUT/STOP" "$OUT/STOP.$(date +%Y%m%dT%H%M%S)"; echo "renamed STOP for resume" | tee -a "$LOG"; fi
 elif [[ -f $OUT/STOP ]]; then echo "STOP exists at $OUT/STOP (use --resume)" >&2; exit 2
 fi
 if [[ -d $OUT/runs ]] && compgen -G "$OUT/runs/*" >/dev/null && (( ! RESUME && ! DRY )); then echo "runs already exist at $OUT/runs (use --resume)" >&2; exit 2; fi
-mkdir -p "$OUT/runs" "$OUT/lanes"
+if (( ! DRY )); then mkdir -p "$OUT/runs" "$OUT/lanes"; fi
 ORDER=$(python3 - "$NAME" "$REPS" "$TASKS_CSV" "$ARMS_CSV" <<'PY'
 import hashlib,random,sys
 name,reps,tasks,arms=sys.argv[1:]; tasks=tasks.split(','); arms=arms.split(',')
@@ -85,7 +101,7 @@ PY
 )
 # Record the effective retry delay using the same Bash conversion as the lane's sleep.
 printf -v effective_retry_delay '%d' "$RETRY_DELAY" 2>/dev/null || effective_retry_delay=$RETRY_DELAY
-python3 - "$OUT/campaign.json" "$NAME" "$REPS" "$TASKS_CSV" "$ARMS_CSV" "$sha" "$ORDER" "$PARALLEL" "$worktree_sha" "$MAX_ATTEMPTS" "$effective_retry_delay" "$RUN_TIMEOUT" <<'PY'
+python3 - "$CAMPAIGN_FILE" "$NAME" "$REPS" "$TASKS_CSV" "$ARMS_CSV" "$sha" "$ORDER" "$PARALLEL" "$worktree_sha" "$MAX_ATTEMPTS" "$effective_retry_delay" "$RUN_TIMEOUT" <<'PY'
 import json,sys,datetime
 p,n,reps,tasks,arms,sha,order,parallel,worktree_sha,max_attempts,retry_delay,run_timeout=sys.argv[1:]
 data={'name':n,'reps':int(reps),'tasks':tasks.split(','),'arms':arms.split(','),'repo_head':sha,'parallel':int(parallel),'created':datetime.datetime.now().astimezone().isoformat(),'order':[{'rep':int(x.split('\t')[0]),'task':x.split('\t')[1],'seed':int(x.split('\t')[2]),'arms':x.split('\t')[3].split(',')} for x in order.splitlines()]}
@@ -93,7 +109,7 @@ if worktree_sha: data['worktreeSha']=worktree_sha
 data['retryPolicy']={'maxAttempts':int(max_attempts),'retryDelay':int(retry_delay),'runTimeout':int(run_timeout)}
 open(p,'w').write(json.dumps(data,indent=2)+'\n')
 PY
-printf 'Order:\n%s\n' "$ORDER" | tee -a "$OUT/campaign.log"
+printf 'Order:\n%s\n' "$ORDER" | tee -a "$LOG"
 ids=(); declare -A skip=() taskof=() armof=() repof=()
 while IFS=$'\t' read -r rep task seed arms_order; do
   IFS=, read -r -a ordered <<< "$arms_order"
@@ -118,7 +134,7 @@ done <<< "$ORDER"
 lanes=${#ids[@]}; (( lanes > PARALLEL )) && lanes=$PARALLEL
 if (( DRY )); then LANE_SKIP_HEALTH=${BENCH_SKIP_HEALTH:-0}; else LANE_SKIP_HEALTH=1; fi
 for ((k=0;k<lanes;k++)); do
-  lane=$OUT/lanes/lane-$k.sh
+  lane=$GENERATED_LANES/lane-$k.sh
   # No set -e: a failed run must not end the lane; provider errors stop lanes via $OUT/STOP.
   { printf '#!/usr/bin/env bash\nset -uo pipefail\nexec >>%q 2>&1\nOUT=%q\n' "$OUT/lanes/lane-$k.log" "$OUT";
     for ((i=k;i<${#ids[@]};i+=lanes)); do
@@ -143,7 +159,7 @@ PY
       else
         printf '  env BENCH_OUT=%q BENCH_SKIP_HEALTH=%q BENCH_ATTEMPT="$attempt" BENCH_MAX_ATTEMPTS=%d BENCH_RUN_TIMEOUT=%d %q %q %q %q; rc=$?\n' "$OUT" "${LANE_SKIP_HEALTH:-1}" "$MAX_ATTEMPTS" "$RUN_TIMEOUT" "$ROOT/bench/run.sh" "${taskof[$id]}" "${armof[$id]}" "${repof[$id]}"
       fi
-      printf '  (( rc == 5 )) || break\n'
+      printf '  if (( rc != 5 )); then echo %q"$rc"; break; fi\n' "lane $k: $id exit "
       printf '  d="$OUT/void/%s-attempt$attempt-$(date +%%Y%%m%%dT%%H%%M%%S)"; mkdir -p "$d"; shopt -s nullglob; files=("$OUT/runs/%s."*); if ((${#files[@]})); then mv "${files[@]}" "$d"/; fi\n' "$id" "$id"
       printf '  echo %q; sleep %d\n' "lane $k: $id attempt failed, retrying" "$RETRY_DELAY"
       printf '  [[ -f "$OUT/STOP" ]] && { echo %q; exit 0; }\n' "lane $k: STOP present, abandoning retry of $id"
@@ -155,9 +171,9 @@ PY
   printf -v lane_list '%s ' "${lane_ids[@]}"
   if (( DRY )); then
     if (( LOCAL )); then
-      { echo "lane $k: ${lane_list% }"; grep 'env BENCH_OUT=' "$lane" || true; echo "local lane $k: bash $lane"; } | tee -a "$OUT/campaign.log"
+      { echo "lane $k: ${lane_list% }"; grep 'env BENCH_OUT=' "$lane" || true; echo "local lane $k: bash $OUT/lanes/lane-$k.sh"; } | tee -a "$LOG"
     else
-      { echo "lane $k: ${lane_list% }"; grep 'env BENCH_OUT=' "$lane" || true; echo "slot cpu -b -- bash $lane"; } | tee -a "$OUT/campaign.log"
+      { echo "lane $k: ${lane_list% }"; grep 'env BENCH_OUT=' "$lane" || true; echo "slot cpu -b -- bash $OUT/lanes/lane-$k.sh"; } | tee -a "$LOG"
     fi
   fi
 done
@@ -265,8 +281,8 @@ else
   echo "slot preflight: audit clean; ${usage:-heavy.slice usage unknown}; ${pools:-pool status unknown} (full output in $OUT/campaign.log)"
 fi
 for ((k=0;k<lanes;k++)); do
-  lane=$OUT/lanes/lane-$k.sh
+  lane=$GENERATED_LANES/lane-$k.sh
   [[ -s $lane ]] || continue
-  output=$(slot cpu -b -- bash "$lane" 2>&1) || { printf '%s\n' "$output" | tee -a "$OUT/campaign.log"; exit 1; }
-  printf '%s lane=%s submission=%s slot_job=%s\n' "$(date -Is)" "$k" "$lane" "$output" | tee -a "$OUT/campaign.log"
+  output=$(slot cpu -b -- bash "$lane" 2>&1) || { printf '%s\n' "$output" | tee -a "$LOG"; exit 1; }
+  printf '%s lane=%s submission=%s slot_job=%s\n' "$(date -Is)" "$k" "$lane" "$output" | tee -a "$LOG"
 done

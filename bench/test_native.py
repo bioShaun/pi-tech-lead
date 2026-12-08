@@ -781,6 +781,138 @@ class NativeBenchTest(unittest.TestCase):
                 self.assertIsNone(rec['total_cost'])
                 self.assertIsNone(parse_run(runs, rid, 'actual')[0]['total_cost'])
 
+    def test_runcheck_rejects_non_utf8_transcript_with_reason(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
+            path = Path(directory) / 'T3-native-pds-1.jsonl'
+            path.write_bytes(b'\xff\n')
+            path.with_suffix('.meta.json').write_text(json.dumps({'arm': {'mode': 'native', 'rootModel': ROOT_MODEL}}))
+            path.with_suffix('.exit').write_text('0\n')
+            result = check(path)
+            self.assertFalse(result['valid'])
+            self.assertIn('file unreadable', ' '.join(result['reasons']))
+            self.assertIn('utf-8', ' '.join(result['reasons']))
+            done = subprocess.run([sys.executable, '-B', str(BENCH / 'runcheck.py'), str(path)], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 1, done.stderr)
+            self.assertEqual(json.loads(done.stdout), result)
+
+    def test_unreadable_transcript_never_claims_complete_cost(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
+            runs = Path(directory)
+            for mode in ('direct', 'lite', 'native'):
+                path = runs / f'T3-{mode}-pds-1.jsonl'
+                path.with_suffix('.meta.json').write_text(json.dumps({'arm': {'mode': mode, 'rootModel': ROOT_MODEL}}))
+                path.with_suffix('.exit').write_text('0\n')
+                path.with_suffix('.eval.json').write_text(json.dumps({'pass': True}))
+                for fault in ('non-UTF8', 'unreadable'):
+                    with self.subTest(mode=mode, fault=fault):
+                        if fault == 'non-UTF8':
+                            path.write_bytes(b'\xff\n')
+                        else:
+                            path.unlink()
+                            path.mkdir()
+                        rec, unknown = parse_run(runs, path.stem, 'actual')
+                        self.assertEqual(unknown, [])
+                        self.assertIsNone(rec['total_cost'])
+                        self.assertIsNone(rec['root_cost'])
+                        self.assertEqual(rec['known_cost_lower_bound'], 0)
+
+    def test_invalid_eval_does_not_invent_pass_or_zero_cost(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
+            runs = Path(directory)
+            path = runs / 'T3-native-pds-1.jsonl'
+            path.write_text(json.dumps({'type': 'message_end', 'message': {'role': 'assistant', 'usage': ROOT_USAGE}}) + '\n')
+            path.with_suffix('.meta.json').write_text(json.dumps({'arm': {'mode': 'native', 'rootModel': ROOT_MODEL}}))
+            path.with_suffix('.exit').write_text('0\n')
+            evaluation = path.with_suffix('.eval.json')
+            for body in (None, b'{', b'\xff', b'[]', b'null', b'"text"', b'1', b'true'):
+                with self.subTest(eval=body):
+                    if body is not None:
+                        evaluation.write_bytes(body)
+                    rec, unknown = parse_run(runs, path.stem, 'actual')
+                    self.assertEqual(unknown, [])
+                    self.assertIsNone(rec['passed'])
+                    self.assertAlmostEqual(rec['total_cost'], 0.0000054)
+                    self.assertAlmostEqual(rec['known_cost_lower_bound'], 0.0000054)
+            evaluation.unlink()
+            evaluation.mkdir()
+            rec, unknown = parse_run(runs, path.stem, 'actual')
+            self.assertIsNone(rec['passed'])
+            self.assertAlmostEqual(rec['total_cost'], 0.0000054)
+
+    def test_cli_mixed_corrupt_evidence_still_writes_summary(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
+            runs = Path(directory)
+
+            def put(rep, evaluation):
+                path = runs / f'T3-{mode_name}-pds-{rep}.jsonl' if False else runs / f'T3-native-pds-{rep}.jsonl'
+                path.write_text(json.dumps({'type': 'message_end', 'message': {'role': 'assistant', 'usage': ROOT_USAGE}}) + '\n')
+                path.with_suffix('.meta.json').write_text(json.dumps({'arm': {'mode': 'native', 'rootModel': ROOT_MODEL}}))
+                path.with_suffix('.exit').write_text('0\n')
+                if evaluation is not None:
+                    path.with_suffix('.eval.json').write_bytes(evaluation)
+                return path
+
+            bad_evals = [put(i, body) for i, body in enumerate((b'{', b'\xff', b'[]', b'null', b'"text"', b'1', b'true'), 1)]
+            unreadable = put(8, None)
+            unreadable.with_suffix('.eval.json').mkdir()
+            bad_evals.append(unreadable)
+            bad_transcript = put(97, b'{"pass": true}')
+            bad_transcript.write_bytes(b'\xff\n')
+            missing = put(98, None)
+            good = put(99, b'{"pass": true}')
+            output = runs / 'summary.json'
+            done = subprocess.run([sys.executable, '-B', str(BENCH / 'summarize.py'), str(runs), '--weight', 'actual', '--json', str(output)], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            data = json.loads(output.read_text())
+            self.assertEqual([r['id'] for r in data['runs']], [good.stem])
+            self.assertEqual(data['aggregates']['native-pds']['pass'], 1)
+            self.assertEqual(data['aggregates']['native-pds']['runs'], 1)
+            self.assertEqual(data['incomplete'], [missing.stem])
+            self.assertIn(f'{missing.stem}: INCOMPLETE', done.stdout)
+            invalid = {r['id']: r['reasons'] for r in data['invalid']}
+            self.assertEqual(set(invalid), {p.stem for p in bad_evals} | {bad_transcript.stem})
+            spend = {r['id']: r for r in data['attempt_spend']}
+            for path in bad_evals:
+                self.assertIn('invalid eval evidence', ' '.join(invalid[path.stem]))
+                self.assertIn(f'{path.stem}: INVALID', done.stdout)
+                self.assertFalse(spend[path.stem]['valid'])
+                self.assertAlmostEqual(spend[path.stem]['cost'], 0.0000054)
+                self.assertAlmostEqual(spend[path.stem]['known_cost_lower_bound'], 0.0000054)
+            self.assertIn('utf-8', ' '.join(invalid[bad_transcript.stem]))
+            self.assertIsNone(spend[bad_transcript.stem]['cost'])
+            self.assertEqual(spend[bad_transcript.stem]['known_cost_lower_bound'], 0)
+            self.assertIsNone(data['attempt_spend_total'])
+
+    def test_frozen_summary_preserves_historical_invalid_eval(self):
+        from native_results import collect_bundle
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
+            main, evidence, _ = materialize_fixture(Path(directory) / 'fixture')
+            bundle = main.with_suffix('.native-evidence')
+            self.assertTrue(collect_bundle(main, evidence, bundle))
+            self.assertTrue(check(main, bundle=bundle)['valid'])
+            evaluation = main.with_suffix('.eval.json')
+            output = Path(directory) / 'summary.json'
+            cases = [(b'{"pass": true, "valid": true}', None),
+                     (b'{"pass": true, "valid": false}', 'historical eval.valid=false'),
+                     (b'{', 'invalid eval evidence'),
+                     (b'[]', 'expected JSON object'),
+                     (b'\xff', 'utf-8')]
+            for body, reason in cases:
+                with self.subTest(eval=body):
+                    evaluation.write_bytes(body)
+                    done = subprocess.run([sys.executable, '-B', str(BENCH / 'summarize.py'), str(main.parent), '--weight', 'actual', '--json', str(output)], capture_output=True, text=True)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    data = json.loads(output.read_text())
+                    if reason is None:
+                        self.assertEqual([r['id'] for r in data['runs']], [main.stem])
+                        self.assertEqual(data['invalid'], [])
+                    else:
+                        self.assertEqual(data['runs'], [])
+                        self.assertEqual(data['invalid'][0]['id'], main.stem)
+                        self.assertIn(reason, ' '.join(data['invalid'][0]['reasons']))
+                        self.assertFalse(data['attempt_spend'][0]['valid'])
+                    self.assertAlmostEqual(data['attempt_spend'][0]['cost'], 1.88898237, places=8)
+
     def test_truncation_and_nonzero_exit_leave_only_cost_lower_bound(self):
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
             runs = Path(directory)
@@ -1536,6 +1668,161 @@ PY
             bad_res2 = check(bad_main2, bundle=bundle)
             self.assertFalse(bad_res2['valid'])
             self.assertTrue(any('nonterminal/asynchronous subagent result' in r for r in bad_res2['reasons']))
+
+    def put_native_cost_run(self, runs, rid, *, cost_null=False):
+        root_model = 'kimi-coding/kimi-for-coding' if cost_null else ROOT_MODEL
+        (runs / f'{rid}.jsonl').write_text('\n'.join(json.dumps(event) for event in [
+            {'type': 'message_end', 'message': {'role': 'assistant', 'usage': ROOT_USAGE}},
+            tool('single', [child()], runId=rid),
+        ]) + '\n')
+        (runs / f'{rid}.meta.json').write_text(json.dumps({'arm': {'mode': 'native', 'rootModel': root_model}}))
+        (runs / f'{rid}.exit').write_text('0\n')
+        (runs / f'{rid}.eval.json').write_text(json.dumps({'pass': True}))
+
+    def summarize_native_cost_runs(self, runs, *, weight, options=()):
+        output = runs / 'summary.json'
+        proc = subprocess.run([sys.executable, '-B', str(BENCH / 'summarize.py'), str(runs),
+                               '--weight', weight, '--json', str(output), *options], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        return json.loads(output.read_text()), proc.stdout
+
+    def assert_native_cost_runs(self, data, *, priced=(), cost_null=()):
+        records = {run['id']: run for run in data['runs']}
+        self.assertEqual(set(records), set(priced) | set(cost_null))
+        for rid in priced:
+            self.assertIs(records[rid]['passed'], True)
+            self.assertIsNotNone(records[rid]['total_cost'])
+        for rid in cost_null:
+            self.assertIs(records[rid]['passed'], True)
+            self.assertIsNone(records[rid]['total_cost'])
+            self.assertGreater(records[rid]['known_cost_lower_bound'], 0)
+        return records
+
+    def assert_v3a(self, data, priced_total):
+        agg = data['aggregates']['native-pds']
+        self.assertEqual(agg['median_cost'], priced_total)
+        self.assertEqual(agg['mean_cost'], priced_total)
+        self.assertEqual(agg['cost_n'], 1)
+        self.assertEqual(agg['cost_null_n'], 1)
+        cost_null = next(run for run in data['runs'] if run['id'] == 'T3-native-pds-2')
+        self.assertEqual(agg['cost_null_known_cost_lower_bound'], cost_null['known_cost_lower_bound'])
+        self.assertNotEqual(agg['cost_null_known_cost_lower_bound'], agg['median_cost'])
+        self.assertEqual(agg['pass'], 2)
+
+    def test_cost_null_passing_runs_are_counted_not_ranked(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
+            runs = Path(directory)
+            priced, cost_null = 'T3-native-pds-1', 'T3-native-pds-2'
+            self.put_native_cost_run(runs, priced)
+            self.put_native_cost_run(runs, cost_null, cost_null=True)
+            data, stdout = self.summarize_native_cost_runs(runs, weight='actual')
+            records = self.assert_native_cost_runs(data, priced=[priced], cost_null=[cost_null])
+            self.assert_v3a(data, records[priced]['total_cost'])
+            self.assertIn('COST COVERAGE native-pds: cost_n=1 cost_null_n=1', stdout)
+
+    def test_all_cost_null_arm_reports_lower_bound_only(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
+            runs = Path(directory)
+            rid = 'T3-native-pds-1'
+            self.put_native_cost_run(runs, rid, cost_null=True)
+            data, stdout = self.summarize_native_cost_runs(runs, weight='actual')
+            records = self.assert_native_cost_runs(data, cost_null=[rid])
+            agg = data['aggregates']['native-pds']
+            self.assertIsNone(agg['median_cost'])
+            self.assertIsNone(agg['mean_cost'])
+            self.assertEqual(agg['cost_n'], 0)
+            self.assertEqual(agg['cost_null_n'], 1)
+            lower_bound = records[rid]['known_cost_lower_bound']
+            self.assertEqual(agg['cost_null_known_cost_lower_bound'], lower_bound)
+            self.assertIn('cost=NA', stdout)
+            self.assertIn(f'cost_null_known_cost_lower_bound=${lower_bound:.4f} (incomplete, not a total)', stdout)
+            self.assertIsNone(data['attempt_spend_total'])
+            self.assertEqual(data['attempt_spend_known_lower_bound'], sum(x['known_cost_lower_bound'] for x in data['attempt_spend']))
+            self.assertIn(f'ATTEMPT SPEND KNOWN LOWER BOUND (incomplete, not a total): ${lower_bound:.4f}', stdout)
+
+    def test_baseline_comparison_counts_cost_null_tasks(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
+            runs = Path(directory)
+            arm, base = 'native-pds', 'native-base'
+            priced = [f'T3-{arm}-1', f'T3-{base}-1', f'T4-{base}-1', f'T5-{arm}-1']
+            # T3 remains a pair even though the arm also has a cost-null replicate.
+            cost_null = [f'T3-{arm}-2', f'T4-{arm}-1', f'T5-{base}-1']
+            for rid in priced:
+                self.put_native_cost_run(runs, rid)
+            for rid in cost_null:
+                self.put_native_cost_run(runs, rid, cost_null=True)
+            options = ('--baseline', base)
+            data, stdout = self.summarize_native_cost_runs(runs, weight='actual', options=options)
+            self.assert_native_cost_runs(data, priced=priced, cost_null=cost_null)
+            compared = data['comparisons']['arms'][arm]
+            self.assertEqual(compared['passing_task_ratios'], {'T3': 1.0})
+            self.assertEqual(compared['cost_null_arm'], 1)
+            self.assertEqual(compared['cost_null_base'], 1)
+            self.assertIn(f'{arm}/{base} cost_null_tasks arm=1 base=1', stdout)
+
+            data, stdout = self.summarize_native_cost_runs(runs, weight='actual', options=(*options, '--metric', 'root_turns'))
+            self.assert_native_cost_runs(data, priced=priced, cost_null=cost_null)
+            compared = data['comparisons']['arms'][arm]
+            self.assertEqual(set(compared['passing_task_ratios']), {'T3', 'T4', 'T5'})
+            self.assertNotIn('cost_null_arm', compared)
+            self.assertNotIn('cost_null_base', compared)
+            self.assertNotIn('cost_null_tasks', stdout)
+            self.assertEqual(data['aggregates'][arm]['cost_null_n'], 2)
+
+    def test_cost_basis_is_labeled_estimate_not_billed(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
+            runs = Path(directory)
+            priced, cost_null = 'T3-native-pds-1', 'T3-native-pds-2'
+            self.put_native_cost_run(runs, priced)
+            self.put_native_cost_run(runs, cost_null, cost_null=True)
+            estimate = 'estimate: prices.json (sources unverified)'
+            for weight, root_basis in [('opus', 'weight:opus'), ('actual', estimate)]:
+                with self.subTest(weight=weight):
+                    data, stdout = self.summarize_native_cost_runs(runs, weight=weight)
+                    if weight == 'actual':
+                        self.assert_native_cost_runs(data, priced=[priced], cost_null=[cost_null])
+                    else:
+                        self.assert_native_cost_runs(data, priced=[priced, cost_null])
+                        self.assertIsNone(data['aggregates']['native-pds']['cost_null_known_cost_lower_bound'])
+                    self.assertEqual(data['cost_basis'], {'root': root_basis, 'child': estimate, 'billed': False})
+                    self.assertIn(f'COST BASIS: root={root_basis} child={estimate} billed=false', stdout)
+
+    def test_lower_bound_leak_fault_injection_is_detected(self):
+        import contextlib
+        import io
+        from unittest import mock
+        import summarize
+
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
+            runs = Path(directory)
+            out = runs / 'summary.json'
+            priced, cost_null = 'T3-native-pds-1', 'T3-native-pds-2'
+            self.put_native_cost_run(runs, priced)
+            self.put_native_cost_run(runs, cost_null, cost_null=True)
+            orig = summarize.parse_run
+
+            def leak(*args, **kwargs):
+                rec, unknown = orig(*args, **kwargs)
+                if rec['total_cost'] is None:
+                    rec['total_cost'] = rec['known_cost_lower_bound']
+                return rec, unknown
+
+            with mock.patch.object(sys, 'argv', ['summarize.py', str(runs), '--weight', 'actual', '--json', str(out)]), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(summarize.main(), 0)
+                data = json.loads(out.read_text())
+                records = self.assert_native_cost_runs(data, priced=[priced], cost_null=[cost_null])
+                priced_total = records[priced]['total_cost']
+                self.assert_v3a(data, priced_total)
+
+                with mock.patch.object(summarize, 'parse_run', leak):
+                    self.assertEqual(summarize.main(), 0)
+                data_injected = json.loads(out.read_text())
+                with self.assertRaises(AssertionError):
+                    self.assert_v3a(data_injected, priced_total)
+                agg = data_injected['aggregates']['native-pds']
+                self.assertNotEqual(agg['median_cost'], priced_total)
+                self.assertEqual(agg['cost_null_n'], 0)
 
 
 if __name__ == '__main__':

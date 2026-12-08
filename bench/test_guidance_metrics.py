@@ -20,6 +20,23 @@ def call(name, args, ident):
 
 
 class GuidanceMetricsTest(unittest.TestCase):
+    def test_native_result_with_missing_or_invalid_details(self):
+        from guidance_metrics import parse_run
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            path = Path(tmp) / 'native.jsonl'
+            for details in (None, [], 'invalid', {}):
+                with self.subTest(details=details):
+                    events = [
+                        event('assistant', [call('subagent', {'agent': 'worker', 'task': 'work'}, 'w')]),
+                        event('toolResult', toolCallId='w', toolName='subagent', details=details),
+                    ]
+                    path.write_text('\n'.join(map(json.dumps, events)) + '\n')
+                    row = parse_run(path)
+                    self.assertEqual(row['delegations'], 1)
+                    self.assertEqual(row['del_worker'], 1)
+                    self.assertEqual(row['del_other'], 1)
+                    self.assertEqual(row['del_completed'], 0)
+
     def test_native_background_review_notification(self):
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
             runs = Path(tmp)

@@ -407,10 +407,14 @@ console.log("PROBE_CASES_OK");
     def test_campaign_dry_run_records_current_retry_policy_on_resume(self):
         results = Path('/project/tmp/ppo-bench/results')
         results.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix='retry-policy-', dir=results) as tmp:
+        with tempfile.TemporaryDirectory(prefix='retry-policy-', dir=results) as tmp, \
+             tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as bindir:
+            slot_bin = Path(bindir) / 'slot'
+            slot_bin.write_text('#!/bin/sh\nexit 0\n')
+            slot_bin.chmod(0o755)
             campaign = Path(tmp) / 'campaign.json'
-            command = ['bash', str(BENCH / 'campaign.sh'), Path(tmp).name, '1', 'S3', 'direct-claude-sonnet', '--dry-run']
-            env = os.environ.copy()
+            command = ['bash', str(BENCH / 'campaign.sh'), Path(tmp).name, '1', 'S3', 'direct-claude-sonnet']
+            env = {**os.environ, 'PATH': f'{bindir}:{os.environ["PATH"]}', 'BENCH_SKIP_HEALTH': '1'}
             for key in ('BENCH_MAX_ATTEMPTS', 'BENCH_RETRY_DELAY', 'BENCH_RUN_TIMEOUT'):
                 env.pop(key, None)
             done = subprocess.run(command, env=env, capture_output=True, text=True)
@@ -428,6 +432,11 @@ console.log("PROBE_CASES_OK");
             })
             self.assertIn(f'; sleep {retry_policy["retryDelay"]}\n', (Path(tmp) / 'lanes/lane-0.sh').read_text())
 
+            dry_env = {**env, 'BENCH_MAX_ATTEMPTS': '5'}
+            dry_done = subprocess.run([*command, '--resume', '--dry-run'], env=dry_env, capture_output=True, text=True)
+            self.assertEqual(dry_done.returncode, 0, dry_done.stdout + dry_done.stderr)
+            self.assertEqual(json.loads(campaign.read_text())['retryPolicy']['maxAttempts'], 3)
+
     def test_campaign_deduplicates_health_check_and_aborts_on_failure(self):
         import shutil
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
@@ -439,6 +448,8 @@ console.log("PROBE_CASES_OK");
                 (root / 'bench' / fname).write_bytes((BENCH / fname).read_bytes())
             for arm_name in ('stage3-standard.json', 'stage3-standard-medium.json'):
                 (root / 'bench/arms' / arm_name).write_bytes((BENCH / 'arms' / arm_name).read_bytes())
+            for task_name in ('P1', 'P5a'):
+                (root / 'bench/tasks' / f'{task_name}.json').write_text('{}')
             (root / 'bench/run.sh').write_text(
                 '#!/usr/bin/env bash\n'
                 'echo "RUN $1 $2 $3 skip=${BENCH_SKIP_HEALTH:-0}" >> "$BENCH_OUT/runs.log"\n'

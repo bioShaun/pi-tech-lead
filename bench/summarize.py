@@ -8,6 +8,7 @@ from native_results import children_with_keys, child_durations, inline_receipt_k
 from delivery_ledger import RUN_ID, read_object, discover_attempts, build_ledger, print_ledger
 FIELDS=("input","output","cacheRead","cacheWrite")
 PRICES=json.loads((BASE/"prices.json").read_text())
+COST_ESTIMATE_BASIS='estimate: prices.json (sources unverified)'
 ROLE_WEIGHTS=PRICES.get("roleWeights") or {}
 WEIGHT_CHOICES=["opus","astra","sol","sonnet","actual",*sorted(ROLE_WEIGHTS)]
 LEDGER_FIELDS={'actual_root_known_cost','sim_root_known_cost','actual_child_known_cost',
@@ -16,6 +17,12 @@ LEDGER_FIELDS={'actual_root_known_cost','sim_root_known_cost','actual_child_know
 def price(t,p): return sum(t[k]*p[short] for k,short in zip(FIELDS,("in","out","cacheRead","cacheWrite")))/1e6
 def valid_usage(u):
     return isinstance(u,dict) and all(isinstance(u.get(k),(int,float)) and not isinstance(u[k],bool) and math.isfinite(u[k]) and u[k]>=0 for k in FIELDS)
+def read_eval(path):
+    try: ev=json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError: return {},None
+    except (OSError, ValueError) as e: return {},f'invalid eval evidence: {e}'
+    if not isinstance(ev,dict): return {},'invalid eval evidence: expected JSON object'
+    return ev,None
 def child_price_tables(weight,role_name,model_name):
     key=model_key(model_name)
     if not key:
@@ -32,7 +39,7 @@ def parse_run(directory,rid,weight,bundle=None):
     m=RUN_ID.fullmatch(rid)
     task,arm,rep=(m.group(1),m.group(2),int(m.group(3))) if m else (None,None,None)
     evp=directory/(rid+'.eval.json')
-    ev=read_object(evp) or {}
+    ev,_=read_eval(evp)
     meta=read_object(directory/(rid+'.meta.json')) or {}
     metadata_valid=valid_arm_metadata(meta)
     if not isinstance(meta,dict): meta={}
@@ -71,7 +78,11 @@ def parse_run(directory,rid,weight,bundle=None):
     native=(meta.get('arm') or {}).get('mode')=='native'
     jp=directory/(rid+'.jsonl')
     if jp.exists():
-        for line in jp.read_text().splitlines():
+        try: lines=jp.read_text(encoding='utf-8').splitlines()
+        except (OSError, UnicodeError):
+            transcript_complete=False
+            lines=[]
+        for line in lines:
             try:e=json.loads(line)
             except (ValueError,TypeError):
                 transcript_complete=False
@@ -251,9 +262,11 @@ def main():
             validity=attempt_validity(directory,p.stem,bundle)
             r,u=parse_run(directory,p.stem,a.weight,bundle=bundle)
             if a.campaign: campaign_runs[p.stem]=(r,validity)
-            if not validity['valid']:
-                print(f"{p.stem}: INVALID {'; '.join(validity['reasons'])}")
-                invalid.append({'id':p.stem,'reasons':validity['reasons']})
+            _,eval_error=read_eval(directory/(p.stem+'.eval.json'))
+            run_validity={'valid':False,'reasons':list(validity['reasons'])+[eval_error]} if eval_error else validity
+            if not run_validity['valid']:
+                print(f"{p.stem}: INVALID {'; '.join(run_validity['reasons'])}")
+                invalid.append({'id':p.stem,'reasons':run_validity['reasons']})
                 if r: attempt_spend.append({'id':p.stem,'cost':r['total_cost'],'actual_cost':r['actual_total_cost'],'known_cost_lower_bound':r['known_cost_lower_bound'],'valid':False})
                 unknown.extend((p.stem,m) for m in u)
                 continue
@@ -275,6 +288,10 @@ def main():
             print(f'MIXED pluginSha {arm}: {detail}')
     for rid,m in unknown: print(f'{rid}: UNPRICED child model: {m}')
     print(f'ATTEMPT SPEND (current runs only, archived void excluded): '+(f'${sum(x["cost"] for x in attempt_spend):.4f}' if not incomplete and all(x['cost'] is not None for x in attempt_spend) else 'INCOMPLETE/UNPRICED'))
+    cost_basis={'root':COST_ESTIMATE_BASIS if a.weight=='actual' else f'weight:{a.weight}', 'child':COST_ESTIMATE_BASIS, 'billed':False}
+    attempt_spend_known_lower_bound=sum(x['known_cost_lower_bound'] for x in attempt_spend)
+    print(f"COST BASIS: root={cost_basis['root']} child={cost_basis['child']} billed=false")
+    print(f'ATTEMPT SPEND KNOWN LOWER BOUND (incomplete, not a total): ${attempt_spend_known_lower_bound:.4f}')
     for r in records:
         print(f"{r['task']} {r['arm']} {r['rep']}: exit={r['exit']} pass={r['passed']} wall={r['wall']} root_turns={r['root_turns']} delegates={r['delegates']} rejected_duplicates={r.get('rejected_duplicates')} tokens(in/out/cacheRead/cacheWrite)="+"/".join(str(r['root'][k]) for k in FIELDS)+f" root_cost=${r['root_cost']:.4f}" if r['root_cost'] is not None else f"{r['task']} {r['arm']} {r['rep']}: root_cost=UNPRICED")
         if r['root_cost'] is not None: print(f"  child_cost=${r['child_cost']:.4f} total_cost=${r['total_cost']:.4f}" if r['total_cost'] is not None else '  child_cost=UNPRICED total_cost=UNPRICED')
@@ -284,6 +301,9 @@ def main():
         costs=[r['total_cost'] for r in passed if r['total_cost'] is not None]
         aggs[arm]={'runs':len(rs),'pass':sum(r['passed'] is True for r in rs),'pass_rate':sum(r['passed'] is True for r in rs)/len(rs) if rs else None,'median_cost':med(costs),'mean_cost':mean(costs),'median_root_turns':med([r['root_turns'] for r in rs]),'median_wall':med([r['wall'] for r in rs if isinstance(r['wall'],int)]),'root_tokens':{k:sum(r['root'][k] for r in rs) for k in FIELDS}}
         aggs[arm]['mechanism']={'refused':sum(r['refused'] for r in rs if r['refused'] is not None) if all(r['refused'] is not None for r in rs) else None,'detached':sum(r['detached'] for r in rs if r['detached'] is not None) if all(r['detached'] is not None for r in rs) else None,'truncated':sum(r['truncated'] for r in rs if r['truncated'] is not None) if all(r['truncated'] is not None for r in rs) else None,'rejected_duplicates':sum(r.get('rejected_duplicates') or 0 for r in rs) if all(r.get('rejected_duplicates') is not None for r in rs) else None,'root_reads_med':med([r['root_reads'] for r in rs]),'root_bash_med':med([r['root_bash'] for r in rs]),'cache_read_med':med([r['root_cache_read'] for r in rs]),'turns_per_delegate_med':med([r['turns_per_delegate'] for r in rs if r['turns_per_delegate'] is not None]),'extra_tools':sum(r['extra_tools'] for r in rs)}
+        cost_null=[r for r in passed if r['total_cost'] is None]
+        aggs[arm].update(cost_n=len(costs), cost_null_n=len(cost_null),
+                         cost_null_known_cost_lower_bound=sum(r['known_cost_lower_bound'] for r in cost_null) if cost_null else None)
     tasks=sorted({r['task'] for r in records},key=lambda task: task or '')
     for t in tasks:
         for arm in arms:
@@ -291,6 +311,10 @@ def main():
             if rs: task_aggs[(t,arm)]={'n':len(rs),'pass':sum(r['passed'] is True for r in rs),'median_cost':med(costs),'min_cost':min(costs) if costs else None,'max_cost':max(costs) if costs else None}
     print('AGGREGATES')
     for arm,x in aggs.items(): print(f"{arm}: runs={x['runs']} pass={x['pass']}/{x['runs']} median=${x['median_cost']:.4f} mean=${x['mean_cost']:.4f}" if x['median_cost'] is not None else f'{arm}: runs={x["runs"]} pass={x["pass"]}/{x["runs"]} cost=NA')
+    for arm,x in aggs.items():
+        lower_bound=x['cost_null_known_cost_lower_bound']
+        shown_lower_bound='NA' if lower_bound is None else f'${lower_bound:.4f}'
+        print(f"COST COVERAGE {arm}: cost_n={x['cost_n']} cost_null_n={x['cost_null_n']} cost_null_known_cost_lower_bound={shown_lower_bound} (incomplete, not a total)")
     for (t,arm),x in task_aggs.items(): print(f"{t} {arm}: n={x['n']} pass={x['pass']} median_cost={x['median_cost']}")
     for arm,x in aggs.items():
         m=x['mechanism']; print(f"MECH {arm}: refused={m['refused'] if m['refused'] is not None else 'NA'} detached={m['detached'] if m['detached'] is not None else 'NA'} truncated={m['truncated'] if m['truncated'] is not None else 'NA'} rejected_duplicates={m['rejected_duplicates'] if 'rejected_duplicates' in m and m['rejected_duplicates'] is not None else 'NA'} root_reads_med={m['root_reads_med']} root_bash_med={m['root_bash_med']} cache_read_med={m['cache_read_med']} turns_per_delegate_med={m['turns_per_delegate_med']} extra_tools={m['extra_tools']}")
@@ -298,14 +322,20 @@ def main():
     if a.baseline:
         base=a.baseline; metric_key={'cost':'total_cost'}.get(a.metric,a.metric)
         comparisons={'baseline':base,'arms':{}}
+        if a.metric=='cost':
+            passing_task_arms={(r['task'],r['arm']) for r in records if r['passed'] is True}
         for arm in arms:
             if arm==base:continue
             pairs=[]; allpairs=[]
+            cost_null_arm=cost_null_base=0
             for t in tasks:
                 aa=[r[metric_key] for r in records if r['task']==t and r['arm']==arm and r.get(metric_key) is not None]; bb=[r[metric_key] for r in records if r['task']==t and r['arm']==base and r.get(metric_key) is not None]
                 pa=[r[metric_key] for r in records if r['task']==t and r['arm']==arm and r['passed'] is True and r.get(metric_key) is not None]; pb=[r[metric_key] for r in records if r['task']==t and r['arm']==base and r['passed'] is True and r.get(metric_key) is not None]
                 if pa and pb: pairs.append((t,pa,pb))
                 if aa and bb: allpairs.append((t,aa,bb))
+                if a.metric=='cost':
+                    cost_null_arm+=not pa and (t,arm) in passing_task_arms
+                    cost_null_base+=not pb and (t,base) in passing_task_arms
             def ratio(ps,bootstrap=False):
                 den=sum(mean(y) for _,_,y in ps); num=sum(mean(x) for _,x,_ in ps)
                 point=num/den if den else None
@@ -323,6 +353,9 @@ def main():
             if a.metric=='cost': print(f'{arm}/{base} passing task ratios={tr} overall={point} CI90={ci}; all-runs={allpoint}')
             else: print(f'{arm}/{base} {a.metric} passing task ratios={tr} overall={point} CI90={ci}; all-runs={allpoint}')
             comparisons['arms'][arm]={'passing_task_ratios':tr,'passing_overall_ratio':point,'passing_ci90':ci,'all_runs_task_ratios':{t:med(x)/med(y) for t,x,y in allpairs if med(y)},'all_runs_overall_ratio':allpoint}
+            if a.metric=='cost':
+                comparisons['arms'][arm].update(cost_null_arm=cost_null_arm, cost_null_base=cost_null_base)
+                print(f'{arm}/{base} cost_null_tasks arm={cost_null_arm} base={cost_null_base}')
     ledger=None
     if a.campaign:
         ledger,ledger_unpriced=campaign_ledger(a.campaign,campaign_runs,a.weight)
@@ -332,6 +365,7 @@ def main():
     if a.json_out:
         actual_spend_total=sum(x['actual_cost'] for x in attempt_spend) if not incomplete and all(x.get('actual_cost') is not None for x in attempt_spend) else None
         data={'weight':a.weight,'runs':records,'incomplete':incomplete,'invalid':invalid,'attempt_spend':attempt_spend,'attempt_spend_total':sum(x['cost'] for x in attempt_spend) if not incomplete and all(x['cost'] is not None for x in attempt_spend) else None,'actual_attempt_spend_total':actual_spend_total,'attempt_spend_scope':'current runs directory only; archived void attempts excluded','aggregates':aggs,'task_aggregates':{f'{t}|{arm}':v for (t,arm),v in task_aggs.items()},'comparisons':comparisons,'mixed_plugin':mixed_plugin}
+        data.update(cost_basis=cost_basis, attempt_spend_known_lower_bound=attempt_spend_known_lower_bound)
         data['runs']=[{k:v for k,v in r.items() if k not in LEDGER_FIELDS} for r in records]
         if ledger is not None: data['delivery_ledger']=ledger
         Path(a.json_out).write_text(json.dumps(data,indent=2)+'\n')

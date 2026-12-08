@@ -77,7 +77,7 @@ def check(path, bundle=None):
                     text = ' '.join(str(x.get('text', '')) for x in content if isinstance(x, dict))
                     if target_prefix in text:
                         target_references += 1
-    except OSError as e:
+    except (OSError, UnicodeError) as e:
         return {'valid': False, 'reasons': [f'file unreadable: {e}']}
     reasons = []
     if roots == 0:

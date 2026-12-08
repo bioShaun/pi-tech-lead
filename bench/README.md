@@ -14,6 +14,10 @@
 
 新增任务时添加同名 JSON 和 Markdown prompt，并提供 masked-suite baseline。新增 arm 时添加 JSON，字段沿用现有配置。`pluginRef` 可设为 `WORKTREE` 使用当前工作树，或用 git ref 固定插件快照；campaign 会把干净工作树的 WORKTREE arm 固定到 campaign 创建时的 HEAD。
 
+## 历史 arm（固定提交）
+
+`lite-mimo-strict-aa`、`lite-ds-strict-aa`、`lite-gemini-strict-aa` 和 `lite-kimi-strict-aa` 的 `pluginRef` 原值均为 `b1f83cb361902c240837d842aedaf19719cc5d39`。这四个 arm 默认从现行实验退役，原定义仅作为历史证据保留；新实验另建 arm 标识，不原地修改旧 arm。公开历史重写后该历史提交重映射至 `44bed0e33ea92809e6e0f538dc0a6a51165b8ec9`，保活 tag `keep/bench-arm-b1f83cb` 已推送至 `origin`。新克隆若需解析该 tag，可执行 `git fetch origin refs/tags/keep/bench-arm-b1f83cb:refs/tags/keep/bench-arm-b1f83cb`；否则解析原 SHA 会输出 `invalid plugin ref` 并以退出码 2 失败。该 SHA 只固定插件源码；这些 arm 依赖的 pi、pi-subagents 和 `node_modules` 等外部版本未固定。
+
 ## 标准答案检查
 
 新增任务投入使用前，必须先通过 `bench/goldcheck.sh <task-id>`。
@@ -37,7 +41,14 @@ bench/campaign.sh pilot-root 2 T1,T2,T3 lite-kimi,lite-gemini --dry-run --parall
 bench/campaign.sh pilot-root 2 T1,T2,T3 lite-kimi,lite-gemini --resume
 ```
 
-Campaign 输出位于 `/project/tmp/ppo-bench/results/<名称>`。提交前会把 `slot audit`、`slot status` 的完整输出和各 task/rep 的随机化 arm 顺序写入 `campaign.log`，stdout 只打印一行预检摘要（heavy.slice 用量、各池运行/排队数）；audit 发现绕过 slot 的重进程时列出这些进程并以退出码 6 拒绝提交（不会终止它们；等待、降低并发或报告冲突，确需继续时设 `BENCH_ALLOW_SLOT_CONFLICT=1`）。顺序种子及并行 lane 数写入 `campaign.json`。`--parallel N` 将交错后的 run 顺序轮询分配到最多 N 个 lane，每个 lane 顺序执行。`--dry-run` 只显示 lane 分配和提交命令。`campaign.sh` 会在启动 lane 前对本次涉及的唯一模型去重执行一次健康检查（失败退出码 3），随后将 `BENCH_SKIP_HEALTH=1` 传给各条 `run.sh` 以避免逐次重复探活；直接单独调用 `run.sh` 时仍按各自模型自检（可用 `BENCH_SKIP_HEALTH=1` 跳过）。runcheck 判定运行无效时退出码为 4，并写入 `STOP` 熔断后续 lane。campaign 的每条 run 最多尝试 `BENCH_MAX_ATTEMPTS` 次（默认 2）：非最后一次失败时 `run.sh` 只追加一行 `RETRY` 并以退出码 5 退出，lane 把该次文件移入 `void/<id>-attempt<N>-<时间>`，等待 `BENCH_RETRY_DELAY` 秒（默认 30）后重试；最后一次仍失败才写 `STOP`。直接调用 `run.sh` 时默认只尝试 1 次，行为不变。`--resume` 归档 STOP，跳过 eval 标记有效的 run；旧 eval 无 `valid` 字段时按 JSONL 重新检查，无效 run 的旧文件会在 lane 执行时移入 `void/` 后重跑。
+Campaign 输出位于 `/project/tmp/ppo-bench/results/<名称>`。提交前会把 `slot audit`、`slot status` 的完整输出和各 task/rep 的随机化 arm 顺序写入 `campaign.log`，stdout 只打印一行预检摘要（heavy.slice 用量、各池运行/排队数）；audit 发现绕过 slot 的重进程时列出这些进程并以退出码 6 拒绝提交（不会终止它们；等待、降低并发或报告冲突，确需继续时设 `BENCH_ALLOW_SLOT_CONFLICT=1`）。顺序种子及并行 lane 数写入 `campaign.json`。`--parallel N` 将交错后的 run 顺序轮询分配到最多 N 个 lane，每个 lane 顺序执行。`--dry-run` 只显示 lane 分配和提交命令。`campaign.sh` 会在启动 lane 前对本次涉及的唯一模型去重执行一次健康检查（失败退出码 3），随后将 `BENCH_SKIP_HEALTH=1` 传给各条 `run.sh` 以避免逐次重复探活；直接单独调用 `run.sh` 时仍按各自模型自检（可用 `BENCH_SKIP_HEALTH=1` 跳过）。`--resume` 归档 STOP，跳过 eval 标记有效的 run；旧 eval 无 `valid` 字段时按 JSONL 重新检查，无效 run 的旧文件会在 lane 执行时移入 `void/` 后重跑。
+
+### 失败分类与停止范围
+
+- **共享前提故障**：`pi --list-models` 失败、child 设置无效或 child 模型缺失时，写 `STOP`，不写 `RETRY`，退出码为 3，不重试。Lane 在启动下一个 id 或重试前发现 `STOP` 就退出，不取消已经运行的尝试。
+- **单 arm 故障**：Root 模型缺失（退出码 3）、lite 插件 ref 无效、`git archive` 失败或 runner 内的 worktree 脏检查返回值大于 1（后三种退出码均为 2）。Runner 向 stderr 输出 `SKIP-ARM <id> ...`，不写 `STOP` 或 `RETRY`；lane 记录 `lane K: ID exit rc`，若无 `STOP` 则继续下一个 id。插件 ref 在付费健康检查之前解析。这里的 worktree 检查指 runner 内部检查；创建新 `WORKTREE` campaign 时，提交 lane 前另有 worktree 检查，失败会拒绝提交。
+- **如何判读退出码**：对已进入 lane 的 run，退出码 2 或 3 且无 `STOP`，表示该组合不可执行，其余 arm 继续。退出码 2 同时可表示参数错误和插件 ref 无效；对已启动的 lane，是否停止以 `STOP` 文件为准，不能只看退出码。
+- **可重试故障**：健康检查或 native 工具探测失败仍走 `fail_run`；剩余尝试次数大于零时追加 `RETRY` 并退出 5，次数耗尽则写 `STOP` 并退出 3。`runcheck` 判定运行无效也走 `fail_run`，耗尽时退出 4。Lane 将退出 5 的尝试文件移入 `void/<id>-attempt<N>-<时间>`，等待 `BENCH_RETRY_DELAY` 秒后重试（期间若出现 `STOP`，则放弃重试）。Campaign 默认最多尝试 2 次、等待 30 秒；`BENCH_MAX_ATTEMPTS` 超过 5 或 `BENCH_RETRY_DELAY` 超过 1800 时，`campaign.sh` 只输出 `WARN`，不因此中止。直接调用 `run.sh` 时默认只尝试 1 次。
 
 ## 汇总
 
@@ -51,6 +62,23 @@ python3 bench/summarize.py /project/tmp/ppo-bench/results/<名称>/runs --weight
 - `opus-root`：`root` 与 `architect`/`reviewer`/`oracle` 按 Opus 档，其余子代理按 Sonnet 档（用于对比贵 Root 开销）。
 
 缺少评测文件的 run 会列为 `INCOMPLETE`，由 `bench/runcheck.py` 判定无效的 JSONL 会列为 `INVALID` 并从统计中排除。Native 按 pi-subagents 的 `details.results` 按 child 计费，并显示调用数 `delegates` 与 child 数 `children`；在角色分档模式下，未知模型或未在 `roleWeights` 映射的动态子代理角色都会触发 fail-closed 报错并使总价为 `null`；若发现嵌套委派，现有摘要无法证明子代的全部按模型成本，故标为无效且总成本为 null，不会按顶层用量报出低估值。原有 lite 专用的 refused/detached/truncated 指标不表示 native 具备相同机制。JSON 摘要的 `attempt_spend` 含当前 runs 目录内有效、无效和未评测的各次运行成本；缺少定价或用量时总额为 null，归档到 `void/` 的重试不计入，跨尝试完整花费需另行核算。Native 路由会预检常用 worker/scout/oracle/reviewer 模型；其他动态角色以实际结果模型定价，未知模型将中止可信总额。历史初筛 arm `lite-kimi*`（`kimi-coding/kimi-for-coding`）与 `lite-mimo-strict*`（`tcuni-ds/xiaomi/mimo-v2.6-flash`）故意不在 `prices.json` 收录单价（当时初筛按 `--weight opus` 对齐比较，仓库内无权威实价），用 `--weight actual` 时其费用为 `null` 而非估算值。健康检查与 runcheck 不触发额外汇总；`BENCH_DRY_RUN=1` 会打印健康检查命令但不执行。
+
+`--weight actual` 按 `prices.json` 中的模型单价估算费用，单价来源未核验，非账单实付。`opus`、`astra`、`sol`、`sonnet`、`stage3`、`opus-root` 使用权重系数进行横向比较；在未覆盖子代理角色分档的模式下，子代理仍按模型单价估算。
+
+- `cost_basis`（文本 `COST BASIS`）：`root` 标明模型单价估算或所用权重，`child` 标明模型单价估算，`billed` 为 `false`。
+- `attempt_spend_known_lower_bound`（文本 `ATTEMPT SPEND KNOWN LOWER BOUND`）：对 `attempt_spend` 中每次尝试的 `known_cost_lower_bound` 求和，包括有效、无效和未评测的尝试。
+- `aggregates`（每个 arm 的文本 `COST COVERAGE`）：`cost_n` 是通过且 `total_cost` 非 `null` 的样本数；`cost_null_n` 是通过但 `total_cost` 为 `null` 的样本数。`cost_null_known_cost_lower_bound` 是后一类样本的已知成本下限之和；没有这类样本时为 `null`（文本 `NA`）。这些样本仍计入通过率和耗时统计，但不计入成本均值、中位数或比值。已知成本下限不是总额，不用于排名或计算比值。
+- `comparisons.arms` 中每个 arm 的 `cost_null_arm` / `cost_null_base`（文本 `cost_null_tasks`）仅在指定基线且指标为 `--metric cost` 时输出。两侧分别统计有通过样本、但该侧通过样本的 `total_cost` 全为 `null` 的任务数；这些任务不进入通过样本的配对比较，同一任务可在两侧各计一次。
+
+对于有效且通过的样本，`total_cost` 为 `null` 仅有三类原因：`actual` 权重下 Root 缺价（包括上文的 kimi/mimo 白名单，适用于 direct、lite、native）；lite 子代理缺价或用量不全；direct 或 lite 的 Root 用量缺失或不完整。元数据无效、转录不完整或退出码非零的运行属 `INVALID`，费用只进入 `attempt_spend`，不计入 `cost_null_n`。Native 的 Root 用量缺失或不完整、子代理缺价也由 `runcheck.py` 判为 `INVALID`，不计入 `cost_null_n`。
+
+Native 路由预检只确认模型可用，不检查价格。可单独运行只读的价格覆盖检查，核对 arm 的 Root 模型和 settings 中固定角色的子代理模型：
+
+```bash
+python3 bench/price_coverage.py [--prices P] [--arms DIR] [--settings F | --no-settings]
+```
+
+默认使用 `bench/prices.json`、`bench/arms` 和 `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json`；`--no-settings` 跳过子代理检查。退出码 `0` 表示没有 `MISSING`，`1` 表示至少一条 `MISSING`，`2` 表示命令行参数或输入错误（如文件缺失或不可读、JSON 损坏或结构无效、无 arm JSON、费率无效、白名单模型被写入 `models`）。`LEGACY-UNPRICED`（仅 Root）、`UNRESOLVED` 和 `UNSOURCED` 仅作提示，不影响退出码。
 
 Native runner 在计费检查前将主 JSONL 声明的 child metadata 和完整 transcript 复制、校验到 `runs/<id>.native-evidence/`，记录主 JSONL 和子产物的 SHA-256、runId/index 与原始来源。采集失败写 `runs/<id>.native-collection.log` 并停止运行。detached 的累计中间用量仅在同一 run 的终态产物通过验证后由终态替换；不同 run 即使同 session 也分别结算。离线归档重算可指定 `python3 bench/summarize.py <runs> --weight actual --bundle <frozen-bundle> --json <new-output.json>`；`runcheck.py <run.jsonl> --bundle <frozen-bundle>` 核验其计费证据。旧 eval 标记无效的运行仍列为 INVALID，费用只进入 attempt_spend，不追认统计样本；离线结果写到新文件。
 
@@ -77,9 +105,16 @@ Guard 从 `/proc/self/mountinfo` 读取挂载记录：当 `/tmp` 单独挂载时
 
 离线回归（不调用模型）：`TMPDIR=/project/tmp python3 -B bench/test_native.py`。用例只读仓库内 fixture（终端回放用 `bench/fixtures/native-detached-replay/`，运行时解压到 TMPDIR），机器缺失本地归档不再让它跳过；真实 guard 测试需要可写的 `/project/tmp`，不可使用仓库内 TMPDIR 替代；插件的 `npm run test:release` 同样要求仓库外 TMPDIR。
 
+全部离线基准回归（含评测判定、campaign 预览、指标和开销工具）：Python bench 测试不包含在 `npm run test:release` 中，需按下列命令单独运行；`TMPDIR` 放在仓库外。
+
+```bash
+TMPDIR=/project/tmp python3 -B -m unittest discover -s bench -p 'test_*.py'
+TMPDIR=/project/tmp node --experimental-strip-types bench/overhead.test.mjs
+```
+
 有效运行必须有包含 arm mode 和 Root 模型的元数据，以及明确为 0 的 Pi 退出记录。缺失/损坏元数据、截断 JSONL、缺失退出记录或非零 Pi 退出会阻止完整费用声明；JSON 中 `known_cost_lower_bound` 仅是已知费用下界，不能用它代替 `cost: null` 的未知总费用。
 
-Native 运行在任何付费健康检查之前，以相同模型、扩展和克隆目录离线启动 Pi RPC，确认 `subagent` 或 `subagents_enable` 实际处于活跃工具列表；探测失败、超时或缺少成功标记均停止。独立 Root 的探测和正式运行均清除继承的 `PI_SUBAGENT_CHILD` 与 `PI_SUBAGENTS_HERDR_BRIDGE`，子代理仍由 pi-subagents 正常设置自身标记。`PI_CODING_AGENT_DIR` 可选择实验专用 Pi 配置，子代理模型预检和 metadata 读取该目录的 settings；若项目 settings 覆盖它，需另行核对实际有效配置。dry-run 在源码仓库目录进行离线探测，不创建任务克隆。
+Native 运行在任何付费健康检查之前，以相同模型、扩展和克隆目录离线启动 Pi RPC，确认 `subagent` 或 `subagents_enable` 实际处于活跃工具列表；探测失败、超时或缺少成功标记均按上文的可重试故障处理。独立 Root 的探测和正式运行均清除继承的 `PI_SUBAGENT_CHILD` 与 `PI_SUBAGENTS_HERDR_BRIDGE`，子代理仍由 pi-subagents 正常设置自身标记。`PI_CODING_AGENT_DIR` 可选择实验专用 Pi 配置，子代理模型预检和 metadata 读取该目录的 settings；若项目 settings 覆盖它，需另行核对实际有效配置。dry-run 在源码仓库目录进行离线探测，不创建任务克隆。
 
 ```bash
 export BENCH_OUT=/project/tmp/ppo-bench/results/<campaign>
@@ -89,6 +124,22 @@ slot cpu -- bench/run.sh T1 lite-sol 1
 ```
 
 也可用 `slot cpu -b` 后台提交。每次启动重跑前必须执行 `slot audit` 与 `slot status`，并把输出记录到 campaign 日志。运行结果、stderr、耗时、退出码及评测分别保存在 `runs/` 下；克隆默认在成功评测后删除，可设 `BENCH_KEEP_CLONE=1` 保留。`BENCH_DRY_RUN=1` 仍运行 `pi --list-models`，Native 还会启动离线 RPC 探测；不发起付费健康检查，也不执行基准任务。
+
+### 插件环境冻结（R04）
+
+正式运行的配置来源按优先级从低到高为：插件默认 < 调用环境（继承的 `PI_PLANNER_ONLY*` 一律清除，只记变量名）< arm 的 `env` < runner 强制常量。Lite 强制设置 `PI_PLANNER_ONLY=1` 和 `PI_PLANNER_ONLY_MODE=lite`；挂载插件的 Stage 3 native arm 强制设置 `PI_PLANNER_ONLY=1` 和 `PI_PLANNER_ONLY_MODE=native`；bare native/direct 同样清除继承的插件变量，但不注入上述常量，arm 显式设置仍可传入。Native 离线探测也清除继承的插件变量；这些规则不是付费健康检查的环境过滤规则。
+
+插件可从 `${PI_CODING_AGENT_DIR:-~/.pi/agent}` 下的 `planner-only.handoff`、`planner-only.mode` 和 `planner-only.off` 读取持久化偏好。强制模式优先于模式文件和关闭标记；runner 在 arm 的 `env` 之前为 lite 设置默认 `PI_PLANNER_ONLY_HANDOFF=off`，防止机器上的 handoff 偏好改变实验，arm 可覆盖该默认值。已知边界：arm 若把 `PI_PLANNER_ONLY_HANDOFF` 设为空字符串或纯空白，插件会回退到持久化偏好。
+
+`runs/<id>.meta.json` 的 `pluginEnv` 记录：
+
+- `effective` / `source`：runner 传入的 `PI_PLANNER_ONLY*` 值及其来源（`arm` 或 `runner`），不是插件内部最终解析结果。
+- `strippedInherited`：清除的继承变量名，包括 lite/native 下 `ROOT_ISOLATION` 清除的 `PI_SUBAGENT_CHILD` 与 `PI_SUBAGENTS_HERDR_BRIDGE`。`otherInheritedPiNames`：其余继承的 `PI_*` 变量名，不记值。
+- `operator`：运行时限、当前尝试次数、最大尝试次数、是否跳过健康检查及 agent 配置目录。`persisted`：handoff 和 mode 文件中的受认可选项（缺失或不可读取为 `null`，内容不合法为 `invalid`），以及关闭标记是否存在；不保存文件原文。
+
+继承的认证与代理变量照常传入，不把它们的值记入 `pluginEnv`。`PI_OFFLINE` 不清除（native 离线探测单独强制开启）。除上述 Root 隔离项外，`PI_SUBAGENTS_*` 与 `PI_CODING_AGENT_DIR` 尚未冻结，待决。
+
+**历史口径**：R04 之前的 lite 运行可能继承了调用环境中的 `PI_PLANNER_ONLY*`，也可能使用机器上的持久化 handoff 偏好（本机 `planner-only.handoff` 曾为 `auto`）。不追溯改写历史结果；跨版本比较时需考虑这一差异。
 
 ## 初筛 Root 的选择（2026-09-25 试跑）
 

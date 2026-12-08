@@ -118,8 +118,8 @@ def parse_run(path):
                 detached = entry.get('detached') is True or entry.get('exitCode') == -2 or bool(details.get('asyncId'))
                 exit_code = entry.get('exitCode')
                 status = 'other' if detached or exit_code is None else ('completed' if exit_code == 0 else 'failed')
+                run_id = details.get('runId')
                 details = {'role': role_name, 'status': status}
-                run_id = msg.get('details', {}).get('runId')
                 if detached and isinstance(run_id, str):
                     detached_runs[run_id] = call_id
             if details.get('role') == 'reviewer' and details.get('status') == 'completed':

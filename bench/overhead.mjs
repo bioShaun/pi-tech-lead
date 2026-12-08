@@ -99,10 +99,11 @@ function showStatic(results) {
   }
   if(results.length===2&&results.every(r=>!r.error)){ console.log("\nDelta (second - first):"); for(let i=0;i<2;i++){const a=results[0].modes[i],b=results[1].modes[i]; console.log(`${b.strict?"strict":"non-strict"}: prompt ${b.prompt.chars-a.prompt.chars}, tools ${b.toolTotalChars-a.toolTotalChars} chars`); for(const t of b.tools){const old=a.tools.find(x=>x.name===t.name);if(old)console.log(`  ${t.name}: description ${t.descriptionChars-old.descriptionChars}, snippet ${t.promptSnippetChars-old.promptSnippetChars}, guidelines ${t.promptGuidelinesChars-old.promptGuidelinesChars}, parameters ${t.parametersChars-old.parametersChars}, total ${t.totalChars-old.totalChars} chars`);}} if(results[0].native&&results[1].native){console.log(`native: prompt ${results[1].native.prompt.chars-results[0].native.prompt.chars}, architect ${results[1].native.architectChars-results[0].native.architectChars} chars`);} }
 }
-function filesIn(inputs){const out=[]; function walk(p){try{const s=statSync(p);if(s.isDirectory()){for(const x of readdirSync(p))walk(join(p,x));}else if(p.endsWith(".jsonl"))out.push(p);}catch{}} for(const x of inputs)walk(resolve(x));return out;}
+function filesIn(inputs){const out=[]; function walk(p){const s=statSync(p);if(s.isDirectory()){for(const x of readdirSync(p))walk(join(p,x));}else if(p.endsWith(".jsonl"))out.push(p);} for(const x of inputs)walk(resolve(x));return out;}
 function corpus(inputs){
+    const files=filesIn(inputs);if(!files.length)throw new Error("no JSONL files found in corpus inputs");
     const runs=[]; const totals=new Map(); let pluginChars=0, allChars=0;
-    for(const file of filesIn(inputs)){let valid=false, turns=0;const results=[];
+    for(const file of files){let valid=false, turns=0;const results=[];
       for(const line of readFileSync(file,"utf8").split("\n")){if(!line)continue;let e;try{e=JSON.parse(line);}catch{continue;}if(!e||typeof e.type!=="string")continue;valid=true;
         if(e.type!=="message_end")continue;const m=e.message;if(m?.role==="assistant")turns++;
         if(m?.role!=="toolResult")continue;const name=m.toolName??m.name??"unknown";const text=Array.isArray(m.content)?m.content.filter(c=>c?.type==="text").map(c=>c.text??"").join(""):"";const cjk=(text.match(/[\u3000-\u9fff\uff00-\uffef]/gu)??[]).length;results.push({name,chars:text.length,cjk,turnAt:turns});
@@ -111,16 +112,20 @@ function corpus(inputs){
       for(const r of results){const later=Math.max(0,turns-r.turnAt);r.carried=r.chars*later;const t=totals.get(r.name)??{count:0,chars:0,cjk:0,carried:0,sizes:[]};t.count++;t.chars+=r.chars;t.cjk+=r.cjk;t.carried+=r.carried;t.sizes.push(r.chars);totals.set(r.name,t);allChars+=r.chars;if(["delegate","git_audit","git_commit","handoff"].includes(r.name))pluginChars+=r.chars;}
       runs.push({file,assistantTurns:turns,toolResults:results.length,tools:results});
     }
+    if(!runs.length)throw new Error("no analyzable sessions found in corpus JSONL files");
     const aggregate=[...totals].map(([name,t])=>{t.sizes.sort((a,b)=>a-b);const mid=Math.floor(t.sizes.length/2),median=t.sizes.length%2?t.sizes[mid]:(t.sizes[mid-1]+t.sizes[mid])/2;return{name,...t,median,max:Math.max(...t.sizes),approxTokens:Math.ceil(t.cjk+(t.chars-t.cjk)/4)};});
   return {runs,aggregate,pluginToolChars:pluginChars,allToolResultChars:allChars,pluginShare:allChars?pluginChars/allChars:0};
 }
 function showCorpus(data){for(const r of data.runs)console.log(`${r.file}: ${r.assistantTurns} assistant turns, ${r.toolResults} tool results`);console.log("\nTool             count  chars  median  max  approx tokens  carried chars");for(const t of data.aggregate)console.log(`${t.name.padEnd(16)} ${String(t.count).padStart(5)} ${String(t.chars).padStart(7)} ${String(t.median).padStart(7)} ${String(t.max).padStart(5)} ${String(t.approxTokens).padStart(14)} ${String(t.carried).padStart(14)}`);console.log(`Plugin tool-result share: ${(100*data.pluginShare).toFixed(1)}% (${data.pluginToolChars}/${data.allToolResultChars} chars)`);}
 function jsonArg(args){const i=args.indexOf("--json");return i<0?undefined:args[i+1];}
 const [command,...args]=process.argv.slice(2), out=jsonArg(args);
-if(command==="static"){
+const missing=args.find((x,i)=>(x==="--json"||x==="--ref")&&(!args[i+1]||args[i+1].startsWith("--")));
+if(missing){console.error(`usage error: ${missing} requires a value`);process.exitCode=2;}
+else if(command==="static"){
   const includeNative = args.includes("--include-native");
   const refs=[];for(let i=0;i<args.length;i++)if(args[i]==="--ref"&&args[i+1])refs.push(args[++i]);
-  if(refs.length>2){console.error("static accepts at most two --ref arguments");process.exitCode=2;}else{const results=[];for(const ref of (refs.length===2?refs:refs.length===1?[refs[0],null]:[null]))results.push(await measure(ref, includeNative));showStatic(results);if(out)await import("node:fs/promises").then(fs=>fs.writeFile(out,JSON.stringify(results,null,2)+"\n"));}
+  if(refs.length>2){console.error("static accepts at most two --ref arguments");process.exitCode=2;}else{const results=[];for(const ref of (refs.length===2?refs:refs.length===1?[refs[0],null]:[null]))results.push(await measure(ref, includeNative));showStatic(results);if(results.some(r=>r.error))process.exitCode=1;if(out)await import("node:fs/promises").then(fs=>fs.writeFile(out,JSON.stringify(results,null,2)+"\n"));}
 }else if(command==="corpus"){
-  const inputs=args.filter((x,i)=>x!=="--json"&&args[i-1]!=="--json");const data=corpus(inputs);showCorpus(data);if(out)await import("node:fs/promises").then(fs=>fs.writeFile(out,JSON.stringify(data,null,2)+"\n"));
+  try{const inputs=args.filter((x,i)=>x!=="--json"&&args[i-1]!=="--json");const data=corpus(inputs);showCorpus(data);if(out)await import("node:fs/promises").then(fs=>fs.writeFile(out,JSON.stringify(data,null,2)+"\n"));}
+  catch(e){console.error(`corpus: ERROR ${e instanceof Error?e.message:String(e)}`);process.exitCode=1;}
 }else{console.error("usage: overhead.mjs static [--ref REF] [--ref REF] [--include-native] [--json OUT] | corpus <file-or-dir...> [--json OUT]");process.exitCode=2;}
