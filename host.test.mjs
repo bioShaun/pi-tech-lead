@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { fakeBus } from "./test-helpers.mjs";
 import { HostShapeError, createHostAdapter, hostEventBus, rootUsageOf } from "./host.ts";
 
 try {
+	const manifest = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+	assert.ok(new HostShapeError("test").message.endsWith(`expected @earendil-works/pi-coding-agent ${manifest["pi-tech-lead"].piHost}`));
 	// Event bus: a host without on/emit is rejected at construction, not at the first delegation.
 	for (const bad of [undefined, {}, { on() {} }, { emit() {} }, { on: 1, emit: 2 }]) {
 		assert.throws(() => hostEventBus(bad), HostShapeError);

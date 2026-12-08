@@ -529,7 +529,7 @@ export async function runDelegation(
 		}
 	}
 
-	const lockKey = profile.lock === "none" ? cwd : await resolveLockKey(deps.git, cwd).catch(() => cwd);
+	const lockKey = profile.lock === "none" ? cwd : await resolveLockKey(deps.git, cwd);
 	const release = profile.lock === "none" ? () => {} : deps.locks.tryAcquire(lockKey, profile.lock);
 	if (!release) {
 		const holders = deps.locks.holders(lockKey);

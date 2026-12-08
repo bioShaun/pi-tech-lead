@@ -28,7 +28,7 @@ const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Num
 
 export class HostShapeError extends Error {
 	constructor(what: string) {
-		super(`tech-lead: host ${what}; expected @earendil-works/pi-coding-agent >=0.84`);
+		super(`tech-lead: host ${what}; expected @earendil-works/pi-coding-agent 1.7.0`);
 		this.name = "HostShapeError";
 	}
 }

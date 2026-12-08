@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { RootHandoff } from "./handoff.ts";
+import { HANDOFF_CHAIN_ENTRY, MODE_ENTRY, RootHandoff } from "./handoff.ts";
 import { noGit } from "./test-helpers.mjs";
 
 const savedMode = process.env.PI_PLANNER_ONLY_HANDOFF;
@@ -16,18 +16,35 @@ function harness(options = {}) {
 	let current, model = { provider: "source", id: "model" }, thinking = "high", calls = 0;
 	let failRestore = options.failRestore, failSend = options.failSend;
 	let failQueue = options.failQueue;
+	const appendEntry = (customType, data) => { entries.push({ type: "custom", customType, data }); };
 	const ctx = {
 		cwd: "/work", hasUI: true, isIdle: () => true,
 		sessionManager: { getBranch: () => entries },
 		get model() { return model; }, get thinkingLevel() { return thinking; },
 		modelRegistry: { find: (provider, id) => ({ provider, id }) },
 		ui: { notify: (message) => notes.push(message), setEditorText: (message) => editor.push(message) },
-		sendUserMessage: async (message) => { if (failSend) { failSend = false; throw new Error("send failed"); } sent.push(message); },
-		newSession: async ({ withSession }) => {
+		// The host dispatches extension input before accepting a user message.
+		sendUserMessage: async (message) => {
+			if (failSend) { failSend = false; throw new Error("send failed"); }
+			if (current.deliveryInput({ type: "input", text: message, source: "extension" }, ctx)?.action === "handled") return;
+			sent.push(message);
+			current.messageEnd({ role: "user", content: [{ type: "text", text: message }] });
+		},
+		newSession: async ({ setup, withSession }) => {
 			calls++;
 			if (options.cancel) return { cancelled: true };
 			model = { provider: "default", id: "model" }; thinking = "medium";
+			// Simulate setup → index.ts session_start writes (base then mode) and adoption → withSession.
+			// Keep accumulated entries so assertions can inspect the latest count.
+			await setup?.({ ...ctx.sessionManager, appendCustomEntry: appendEntry });
 			attach();
+			const transfer = current.takeTransfer(entries);
+			if (transfer) {
+				appendEntry(HANDOFF_CHAIN_ENTRY, { version: 1, count: transfer.chain.base });
+				appendEntry(MODE_ENTRY, { mode: transfer.mode });
+			}
+			current.reset();
+			if (transfer) await current.adopt(transfer, ctx);
 			await withSession(ctx);
 			return {};
 		},
@@ -38,7 +55,7 @@ function harness(options = {}) {
 				setModel: async (next) => { if (failRestore) { failRestore = false; throw new Error("restore failed"); } model = next; return true; },
 				setThinkingLevel: (next) => { thinking = next; },
 				sendUserMessage: (message) => { if (message === "/tech-lead handoff" && failQueue) { failQueue = false; throw new Error("queue failed"); } commands.push(message); },
-				appendEntry: (customType, data) => { entries.push({ type: "custom", customType, data }); },
+				appendEntry,
 			},
 			git: options.git ?? noGit, host: { sessionFile: () => "/sessions/source.jsonl", sendMessage: (message) => notes.push(message) },
 			activity, mode: () => "lite",
@@ -178,12 +195,13 @@ try {
 		assert.deepEqual(h.ctx.model, { provider: "new", id: "model" });
 	}
 	{
-		const h = harness({ cancel: true });
+		const options = { cancel: true };
+		const h = harness(options);
 		h.activity.rootContext = 200000;
 		assert.equal(h.current.schedule({ brief }, h.ctx).details.ok, true);
 		await h.current.command("handoff", h.ctx);
 		assert.match(h.current.schedule({ brief: "short" }, h.ctx).content[0].text, /at least 200/);
-		h.ctx.newSession = async ({ withSession }) => { await withSession(h.ctx); return {}; };
+		options.cancel = false;
 		await h.current.command("handoff", h.ctx);
 		assert.ok(h.editor[0].includes(brief));
 	}

@@ -64,6 +64,15 @@ test("isolated release installs outside the repo and passes its package path", (
 	assert.equal(release[4], join(install[1], "..", "..", "explicit-host"), "explicit host selection is preserved");
 });
 
+test("package includes the documented reviewer configuration checker", () => {
+	const result = spawnSync(process.execPath, [npm, "pack", "--dry-run", "--json"], { cwd: repo, encoding: "utf8" });
+	assert.equal(result.status, 0, result.stderr);
+	const [packed] = JSON.parse(result.stdout);
+	const paths = packed.files.map(file => file.path);
+	assert.ok(paths.includes("scripts/check-reviewer-config.mjs"));
+	assert.ok(!paths.includes("scripts/test-release-isolated.mjs"));
+});
+
 test("installation failure prevents release", () => {
 	const result = runScenario("install-fail");
 	assert.equal(result.status, 42, result.stderr);

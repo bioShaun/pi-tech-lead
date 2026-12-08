@@ -10,6 +10,6 @@ Use /tdd where possible, at pre-agreed seams.
 
 Run typechecking regularly, single test files regularly, and the full test suite once at the end.
 
-Do not run /code-review. Review belongs to the planner-only Reviewer child after you return a WorkerReport.
+Return a short plain-text report with changes and verification results; Root arranges independent review by a Reviewer child.
 
-Commit your work to the current branch.
+Commit your work to the current branch only when the user explicitly requests it.

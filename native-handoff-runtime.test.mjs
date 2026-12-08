@@ -16,7 +16,7 @@ const { createAssistantMessageEventStream } = await import(aiEntry);
 assert.equal(VERSION, installed.version);
 if (!process.env.PI_HOST_DIR) assert.equal(VERSION, "1.7.0");
 
-async function fixture(t, count) {
+async function fixture(t, count, invalidate) {
 	const dir = tempDir("native-handoff-runtime-");
 	process.env.PI_CODING_AGENT_DIR = dir;
 	process.env.PI_PLANNER_ONLY_MODE = "native";
@@ -35,15 +35,22 @@ async function fixture(t, count) {
 	const modelRuntime = await ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: null, modelsStorePath: join(dir, "models"), allowModelNetwork: false, refreshOnCreate: false });
 	modelRuntime.hasConfiguredAuth = () => true;
 	modelRuntime.checkAuth = async () => ({ type: "api_key", key: "offline-fixture" });
-	const model = modelRuntime.getModels().find(m => m.provider === "openai" && m.api === "openai-responses" && m.reasoning);
+	const models = modelRuntime.getModels().filter(m => m.provider === "openai" && m.api === "openai-responses" && m.reasoning);
+	const model = models[0];
+	const model2 = modelRuntime.getModels().find(m => m.provider === "openai" && (m.provider !== model?.provider || m.id !== model?.id)) ?? model;
 	assert.ok(model, "offline host must expose a reasoning model");
-	const errors = [], sessions = [];
+	const errors = [], notices = [], sessions = [], statuses = new Map();
 	const outerDone = Promise.withResolvers();
+	const invalidateExtensionCache = async () => {
+		const loader = new DefaultResourceLoader({ cwd: dir, agentDir: dir, settingsManager, eventBus: createEventBus(), noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true });
+		await loader.reload();
+		await loader.reload(); // Re-reloading an unrelated loader clears the host's shared extension cache.
+	};
 	const createRuntime = async options => {
 		const loader = new DefaultResourceLoader({ cwd: dir, agentDir: dir, settingsManager, eventBus: bus, additionalExtensionPaths: [fileURLToPath(new URL("./index.ts", import.meta.url))], noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true });
 		await loader.reload();
 		assert.deepEqual(loader.getExtensions().errors, []);
-		const { session } = await createAgentSession({ cwd: dir, agentDir: dir, modelRuntime, model, resourceLoader: loader, settingsManager, sessionManager: options.sessionManager });
+		const { session } = await createAgentSession({ cwd: dir, agentDir: dir, modelRuntime, model: sessions.length ? model2 : model, resourceLoader: loader, settingsManager, sessionManager: options.sessionManager, sessionStartEvent: options.sessionStartEvent });
 		const index = sessions.push(session) - 1;
 		let calls = 0;
 		session.agent.streamFunction = () => {
@@ -58,27 +65,40 @@ async function fixture(t, count) {
 	const runtime = new AgentSessionRuntime(first.session, first.services, createRuntime);
 	const bind = async () => {
 		const session = runtime.session;
-		const uiContext = { ...session.extensionRunner.getUIContext(), theme: { fg: (_color, text) => text }, notify() {} };
+		const uiContext = { ...session.extensionRunner.getUIContext(), theme: { fg: (_color, text) => text }, notify: message => notices.push(message), setStatus: (_key, value) => statuses.set(session, value) };
 		await session.bindExtensions({ mode: "rpc", uiContext, onError: error => errors.push(error), commandContextActions: { waitForIdle: () => runtime.session.waitForIdle(), newSession: async options => {
 			const source = runtime.session.sessionId;
-			try { const result = await runtime.newSession(options); if (source === sessions[0].sessionId) outerDone.resolve(); return result; }
+			try {
+				if (invalidate === "every") await invalidateExtensionCache();
+				const result = await runtime.newSession(options);
+				if (source === sessions[0].sessionId) outerDone.resolve();
+				return result;
+			}
 			catch (error) { outerDone.reject(error); throw error; }
 		} } });
 	};
 	runtime.setRebindSession(bind);
 	await bind();
+	if (invalidate) {
+		// Unlike §4.1's literal order, bind the source in Native first: /tech-lead native
+		// only writes a preference for future sessions, and an explicit environment mode wins.
+		await runtime.session.prompt("/tech-lead native");
+		process.env.PI_PLANNER_ONLY_MODE = "lite";
+		if (invalidate === "once") await invalidateExtensionCache();
+	}
 	runtime.session.setThinkingLevel("high");
 	assert.equal(runtime.session.thinkingLevel, "high");
 	t.after(() => { runtime.session.dispose(); bus.clear(); rmSync(dir, { recursive: true, force: true }); });
-	return { runtime, sessions, briefs, progress, model, errors, outerDone };
+	return { runtime, sessions, briefs, progress, model, errors, notices, outerDone, statuses };
 }
 
-for (const count of [1, 3]) test(`Pi ${VERSION}: ${count} Native handoff${count === 1 ? "" : "s nested during delivery"}`, { timeout: 15000 }, async t => {
-	const { runtime, sessions, briefs, progress, model, errors, outerDone } = await fixture(t, count);
+for (const invalidate of [undefined, "once", "every"]) for (const count of [1, 3]) test(`Pi ${VERSION}: ${count} Native handoff${count === 1 ? "" : "s nested during delivery"}${invalidate ? ` with extension cache invalidation (${invalidate})` : ""}`, { timeout: 15000 }, async t => {
+	const { runtime, sessions, briefs, progress, model, errors, notices, outerDone, statuses } = await fixture(t, count, invalidate);
 	await runtime.session.prompt("/tech-lead handoff");
 	await outerDone.promise;
 	assert.equal(sessions.length, count + 1);
 	assert.deepEqual(errors, []);
+	assert.doesNotMatch(notices.join("\n"), /brief was not sent/i);
 	for (let i = 0; i < count; i++) {
 		const session = sessions[i + 1];
 		const entries = session.sessionManager.getEntries();
@@ -86,6 +106,7 @@ for (const count of [1, 3]) test(`Pi ${VERSION}: ${count} Native handoff${count 
 		assert.equal(messages.filter(text => text.includes(briefs[i])).length, 1);
 		assert.ok(messages.some(text => text.includes(progress.replaceAll("\n", "\\n"))));
 		assert.ok(entries.some(e => e.type === "custom" && e.customType === "planner-only-mode" && e.data.mode === "native"));
+		assert.match(statuses.get(session), /^tech-lead: native\b/);
 		assert.equal(session.model.provider, model.provider);
 		assert.equal(session.model.id, model.id);
 		assert.equal(session.thinkingLevel, "high");

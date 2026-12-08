@@ -28,6 +28,7 @@
     "format.ts",
     "git.ts",
     "reviewer-git.ts",
+    "scripts/check-reviewer-config.mjs",
     "handoff.ts",
     "host.ts",
     "status-color.ts",

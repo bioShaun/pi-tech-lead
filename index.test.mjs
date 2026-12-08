@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { Check } from "typebox/value";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -12,6 +13,7 @@ delete process.env.PI_PLANNER_ONLY_MODE;
 delete process.env.PI_PLANNER_ONLY_STRICT;
 delete process.env.PI_SUBAGENT_CHILD;
 const { default: plannerOnly, MAX_COMMIT_MESSAGE_CHARS, OFF_MARKER, MODE_PREFERENCE, HANDOFF_PREFERENCE, NATIVE_PROMPT, PlannerSession, formatTotals, plannerPrompt, rootUsageOf, initialMode, handoffMode } = await import("./index.ts");
+const { HANDOFF_CHAIN_ENTRY, HANDOFF_TRANSFER_ENTRY, MODE_ENTRY } = await import("./handoff.ts");
 const { ROLE_WIDGET_KEY } = await import("./native-role-bar.ts");
 const { DEFAULT_REVIEWER_GIT_PATH, REVIEWER_READ_ONLY_TOOLS } = await import("./native-setup.ts");
 
@@ -44,8 +46,14 @@ function fakePi(initialActive = ["read", "bash", "edit", "write"], exec = async 
 	const actionInstances = [];
 	let setModelThrown = false;
 	let withSessionError;
+	let replacementCtx;
 	const appended = [];
 	let staleContext = false;
+	const staleSourceAccesses = [];
+	const staleSource = (name) => {
+		staleSourceAccesses.push(name);
+		throw new Error("This extension ctx is stale");
+	};
 	const notes = [];
 	const statuses = [];
 	const statusColors = [];
@@ -57,7 +65,13 @@ function fakePi(initialActive = ["read", "bash", "edit", "write"], exec = async 
 	const modelRequests = [];
 	const sessionCalls = [];
 	const registry = options.registry ?? [{ provider: "provider-a", id: "model-a" }, { provider: "provider-b", id: "model-b" }];
-	const replaced = { sent: [], editor: [], notes: [], modelRegistry: { find: (provider, id) => registry.some((m) => m.provider === provider && m.id === id) ? { provider, id } : undefined }, get model() { return activeModel; }, get thinkingLevel() { return activeThinking; }, ui: { notify: (m) => { if (options.replacementWarningThrows && /settings could not be restored/.test(m)) throw new Error("stale extension ctx after session replacement"); replaced.notes.push(m); }, setEditorText: (m) => replaced.editor.push(m) }, sendUserMessage: async (m) => replaced.sent.push(m) };
+	const replaced = { sent: [], editor: [], notes: [], modelRegistry: { find: (provider, id) => registry.some((m) => m.provider === provider && m.id === id) ? { provider, id } : undefined }, get model() { return activeModel; }, get thinkingLevel() { return activeThinking; }, ui: { notify: (m) => { if (options.replacementWarningThrows && /settings could not be restored/.test(m)) throw new Error("stale extension ctx after session replacement"); replaced.notes.push(m); }, setEditorText: (m) => replaced.editor.push(m) }, sendMessage: async (m) => sentMessages.push([m]), sendUserMessage: async (m) => {
+		const input = await handlers.get("input")({ type: "input", text: m, source: "extension" }, replacementCtx);
+		if (input?.action === "handled") return;
+		replaced.sent.push(m);
+		if (options.rejectAfterInput) throw new Error("send interrupted after input");
+		await handlers.get("message_end")({ message: { role: "user", content: [{ type: "text", text: m }] } }, replacementCtx);
+	} };
 	const registrations = {
 		events,
 		registerTool: (t) => tools.set(t.name, t),
@@ -65,17 +79,35 @@ function fakePi(initialActive = ["read", "bash", "edit", "write"], exec = async 
 		on: (event, h) => handlers.set(event, h),
 		getActiveTools: () => active,
 		setActiveTools: (next) => { activeToolWrites.push([...next]); active = next; },
-		appendEntry: (customType, data) => { const entry = { type: "custom", customType, data }; appended.push(entry); branch.push(entry); },
 		get model() { return activeModel; },
 		get thinkingLevel() { return activeThinking; },
 	};
 	function makePi() {
-		const actions = { stale: false, modelCalls: 0, lastSetModel: undefined,
+		const actions = { stale: false, modelCalls: 0, appendEntryCalls: 0, lastSetModel: undefined,
+			appendEntry: (customType, data) => {
+				actions.appendEntryCalls++;
+				const entry = { type: "custom", customType, data };
+				appended.push(entry);
+				branch.push(entry);
+			},
 			setModel: async (model) => { if (actions.stale) throw new Error("This extension ctx is stale"); actions.lastSetModel = model; actions.modelCalls++; await options.onSetModel?.(); if (options.setModelThrowOnce && !setModelThrown) { setModelThrown = true; throw new Error("setModel boom"); } if (options.setModelResult === false) return false; if (!options.setModelLies) activeModel = model; return true; },
 			setThinkingLevel: (level) => { if (actions.stale) throw new Error("This extension ctx is stale"); if (!options.setThinkingLies) activeThinking = level; },
 			exec, sendMessage: (...args) => { sentMessages.push(args); (args[1]?.deliverAs === "nextTurn" ? queuedNextTurn : queuedSteers).push(args[0]); }, sendUserMessage: (...args) => sentUserMessages.push(args) };
 		actionInstances.push(actions);
-		return Object.assign(Object.create(registrations), actions);
+		const api = Object.assign(Object.create(registrations), actions);
+		if (!options.invalidateSource) return api;
+		return new Proxy(api, { get(target, key, receiver) {
+			const value = Reflect.get(target, key, receiver);
+			if (typeof value !== "function") return value;
+			return (...args) => {
+				if (actions.stale) {
+					if (key === "setModel") actions.modelCalls++;
+					if (key === "appendEntry") actions.appendEntryCalls++;
+					staleSource(`pi.${String(key)}`);
+				}
+				return value.apply(receiver, args);
+			};
+		} });
 	}
 	pi = makePi();
 	plannerOnly(pi);
@@ -85,12 +117,42 @@ function fakePi(initialActive = ["read", "bash", "edit", "write"], exec = async 
 		...(options.uiMode ? { mode: options.uiMode } : {}),
 		isIdle: () => true,
 		sessionManager: { getSessionId: () => sessionId, getSessionFile: () => "/sessions/previous.jsonl", getBranch: () => branch },
-		newSession: async (opts) => { sessionCalls.push(opts); activeModel = options.replacementModel ?? { provider: "provider-b", id: "model-b" }; activeThinking = options.replacementThinking ?? "medium"; actionInstances.at(-1).stale = true; staleContext = Boolean(options.throwAfterReplacement); pi = makePi(); plannerOnly(pi); if (options.startReplacement) { branch = []; replaced.sessionManager = ctx.sessionManager; await handlers.get("session_start")({ reason: "new" }, ctx); } try { await opts.withSession(replaced); } catch (error) { withSessionError = error; throw error; } if (options.throwAfterReplacement) throw new Error("post-replacement boom"); return {}; },
+		newSession: async (opts) => {
+			sessionCalls.push(opts);
+			activeModel = options.replacementModel ?? { provider: "provider-b", id: "model-b" };
+			activeThinking = options.replacementThinking ?? "medium";
+			actionInstances.at(-1).stale = true;
+			if (options.invalidateSource) staleContext = true;
+			if (options.startReplacement) branch = [];
+			pi = makePi();
+			plannerOnly(pi);
+			replaced.sessionManager = ctx.sessionManager;
+			// Host order: setup writes the branch before session_start and withSession.
+			await opts.setup?.({ ...ctx.sessionManager, appendCustomEntry: (customType, data) => {
+				if (options.setupThrows) throw new Error("appendCustomEntry boom");
+				branch.push({ type: "custom", customType, data });
+			} });
+			// Both replacement contexts use the new runner's UI, including its notifications.
+			const ui = Object.assign(replaced.ui, { setStatus: ctx.ui.setStatus, theme: ctx.ui.theme });
+			replacementCtx = Object.assign(Object.create(ctx), { modelRegistry: replaced.modelRegistry, ui });
+			await handlers.get("session_start")({ reason: "new" }, replacementCtx);
+			// Simulate commands arriving between session_start and withSession, as in the Native failMode harness.
+			if (options.afterSessionStart) await options.afterSessionStart(handlers, commands, replacementCtx);
+			staleContext = Boolean(options.invalidateSource || options.throwAfterReplacement);
+			try { await opts.withSession(replaced); } catch (error) { withSessionError = error; throw error; }
+			if (options.throwAfterReplacement) throw new Error("post-replacement boom");
+			return {};
+		},
 		get model() { return activeModel; },
 		get thinkingLevel() { return activeThinking; },
-		ui: { ...(options.withWidget ? { setWidget: (k, content, opts) => widgets.push({ key: k, content, options: opts }) } : {}), setStatus: (k, v) => statuses.push(v), notify: (m) => { if (staleContext) { staleContext = false; throw new Error("This extension ctx is stale"); } notes.push(m); }, theme: options.legacyTheme ? { fg: (c, s) => { statusColors.push(c); return s; } } : { fg: (c, s) => { statusColors.push(c); return s; }, style: (s, opts) => { statusColors.push(opts.fg); return s; }, colors: { accent: HEAT_COOL, warning: HEAT_MID, error: HEAT_HOT } } },
+		ui: { ...(options.withWidget ? { setWidget: (k, content, opts) => widgets.push({ key: k, content, options: opts }) } : {}), setStatus: (k, v) => statuses.push(v), notify: (m) => { if (staleContext) { if (options.invalidateSource) staleSource("ctx.ui.notify"); staleContext = false; throw new Error("This extension ctx is stale"); } notes.push(m); }, theme: options.legacyTheme ? { fg: (c, s) => { statusColors.push(c); return s; } } : { fg: (c, s) => { statusColors.push(c); return s; }, style: (s, opts) => { statusColors.push(opts.fg); return s; }, colors: { accent: HEAT_COOL, warning: HEAT_MID, error: HEAT_HOT } } },
 	};
-	return { get pi() { return pi; }, get withSessionError() { return withSessionError; }, tools, handlers, commands, events, ctx, notes, statuses, statusColors, widgets, sentMessages, sentUserMessages, sessionCalls, replaced, queuedSteers, queuedNextTurn, modelRequests, toolBoundary: () => { modelRequests.push(...queuedSteers.splice(0)); }, userRun: () => { modelRequests.push(...queuedNextTurn.splice(0)); }, active: () => active, activeToolWrites, appended, activeModel: () => activeModel, activeThinking: () => activeThinking, lastSetModel: () => actionInstances.at(-1).lastSetModel, oldModelCalls: () => actionInstances[0].modelCalls, setSource: (model, thinking = activeThinking) => { activeModel = model; activeThinking = thinking; }, branch: (entries) => { branch = entries; }, sessionId: (id) => { sessionId = id; } };
+	// The host's replacement context uses its own live access to the shared mock state.
+	const sourceCtx = options.invalidateSource ? new Proxy(ctx, { get(target, key, receiver) {
+		if (staleContext) staleSource(`ctx.${String(key)}`);
+		return Reflect.get(target, key, receiver);
+	} }) : ctx;
+	return { get pi() { return pi; }, get withSessionError() { return withSessionError; }, get replacementCtx() { return replacementCtx; }, tools, handlers, commands, events, ctx: sourceCtx, notes, statuses, statusColors, widgets, sentMessages, sentUserMessages, sessionCalls, replaced, queuedSteers, queuedNextTurn, modelRequests, toolBoundary: () => { modelRequests.push(...queuedSteers.splice(0)); }, userRun: () => { modelRequests.push(...queuedNextTurn.splice(0)); }, active: () => active, activeToolWrites, appended, activeModel: () => activeModel, activeThinking: () => activeThinking, lastSetModel: () => actionInstances.at(-1).lastSetModel, oldModelCalls: () => actionInstances[0].modelCalls, oldAppendEntryCalls: () => actionInstances[0].appendEntryCalls, modelCalls: () => actionInstances.at(-1).modelCalls, staleSourceAccesses, setSource: (model, thinking = activeThinking) => { activeModel = model; activeThinking = thinking; }, branch: (entries) => { branch = entries; }, sessionId: (id) => { sessionId = id; } };
 }
 
 function assertStableToolRounds(rounds) {
@@ -162,9 +224,32 @@ try {
 	assert.match(briefDescription, /Attribute authorization they repeat to the original user request or a user-specified document/);
 	assert.match(briefDescription, /Do not dismiss content actually submitted, modified, or confirmed by the user solely because it has a \[planner-only prefix/);
 	assert.ok(h.commands.has("tech-lead"));
+	for (const [value, enabled] of [[undefined, undefined], ["", undefined], [" \t ", undefined], ["bogus", undefined],
+		["1", true], ["true", true], [" On ", true], ["0", false], ["false", false], [" OFF ", false]]) {
+		if (value === undefined) delete process.env.PI_PLANNER_ONLY;
+		else process.env.PI_PLANNER_ONLY = value;
+		await h.commands.get("tech-lead").handler("status", h.ctx);
+		assert.equal(h.notes.at(-1).includes("overrides the marker"), enabled !== undefined, `status must reflect parsed legacy flag ${JSON.stringify(value)}`);
+		assert.match(h.notes.at(-1), enabled === false ? /^tech-lead off/ : /^tech-lead on/);
+	}
+	process.env.PI_PLANNER_ONLY = "1";
+	for (const value of ["native", "off", "bogus"]) {
+		process.env.PI_PLANNER_ONLY_MODE = value;
+		await h.commands.get("tech-lead").handler("status", h.ctx);
+		assert.ok(h.notes.at(-1).includes(`PI_PLANNER_ONLY_MODE=${value} selects new sessions`));
+		assert.doesNotMatch(h.notes.at(-1), /overrides the marker/);
+	}
+	process.env.PI_PLANNER_ONLY_MODE = " \t ";
+	await h.commands.get("tech-lead").handler("status", h.ctx);
+	assert.match(h.notes.at(-1), /PI_PLANNER_ONLY=1 overrides the marker/);
+	delete process.env.PI_PLANNER_ONLY;
+	delete process.env.PI_PLANNER_ONLY_MODE;
+	assert.match(h.commands.get("tech-lead").description, /\bhandoff drop\b/);
 	delete process.env.PI_PLANNER_ONLY_HANDOFF;
 	rmSync(HANDOFF_PREFERENCE, { force: true, recursive: true });
 	assert.equal(handoffMode(), "off");
+	await h.commands.get("tech-lead").handler("handoff-mode", h.ctx);
+	assert.match(h.notes.at(-1), /handoff mode: off \(source: default\)/);
 	await h.commands.get("tech-lead").handler("handoff-mode auto", h.ctx);
 	assert.equal(readFileSync(HANDOFF_PREFERENCE, "utf8"), "auto\n");
 	assert.equal(handoffMode(), "auto");
@@ -196,6 +281,15 @@ try {
 	assert.match(h.notes.at(-1), /handoff mode: auto \(source: persisted\)/);
 	await h.commands.get("tech-lead").handler("status", h.ctx);
 	assert.match(h.notes.at(-1), /handoff: auto \(source: persisted\)/);
+	for (const [value, mode, source] of [[undefined, "auto", "persisted"], ["", "auto", "persisted"], [" \t ", "auto", "persisted"],
+		[" OFF ", "off", "env"], [" Confirm ", "confirm", "env"], [" AUTO ", "auto", "env"], ["bogus", "off", "env"]]) {
+		if (value === undefined) delete process.env.PI_PLANNER_ONLY_HANDOFF;
+		else process.env.PI_PLANNER_ONLY_HANDOFF = value;
+		assert.equal(handoffMode(), mode);
+		await h.commands.get("tech-lead").handler("handoff-mode", h.ctx);
+		assert.ok(h.notes.at(-1).includes(`handoff mode: ${mode} (source: ${source})`));
+	}
+	delete process.env.PI_PLANNER_ONLY_HANDOFF;
 
 	// Chain status and input wiring: only input that is not extension-injected resets the chain.
 	const chainEntry = (count) => ({ type: "custom", customType: "planner-only-handoff-chain", data: { version: 1, count } });
@@ -441,7 +535,9 @@ try {
 	assert.match(cleanFacts.replaced.sent[0], /\(clean\)/);
 	const cancelled = fakePi();
 	let cancelSession = true;
-	cancelled.ctx.newSession = async (opts) => { cancelled.sessionCalls.push(opts); if (cancelSession) return { cancelled: true }; await opts.withSession(cancelled.replaced); return {}; };
+	const hostNewSession = cancelled.ctx.newSession;
+	// Host: setup → new instance session_start → withSession.
+	cancelled.ctx.newSession = async (opts) => { if (cancelSession) { cancelled.sessionCalls.push(opts); return { cancelled: true }; } return hostNewSession(opts); };
 	await cancelled.commands.get("tech-lead").handler("handoff", cancelled.ctx);
 	await cancelled.tools.get("handoff").execute("cancel", { brief, progress }, undefined, undefined, cancelled.ctx);
 	await cancelled.commands.get("tech-lead").handler("handoff", cancelled.ctx);
@@ -1636,3 +1732,244 @@ console.log("index.test: ok");
 		else process.env.PI_PLANNER_ONLY_MODE = savedMode;
 	}
 }
+
+const confirmBrief = "Continue the original parser migration and validate the edge cases. ".repeat(5);
+
+async function scheduleConfirmBrief(check, id, brief = confirmBrief, ctx = check.ctx) {
+	await check.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 200_000, output: 0 } } }, ctx);
+	const result = await check.tools.get("handoff").execute(id, { brief, progress }, undefined, undefined, ctx);
+	assert.equal(result.details.ok, true, result.content[0].text);
+}
+
+function confirmHandoffFixture(t, options) {
+	process.env.PI_PLANNER_ONLY_HANDOFF = "confirm";
+	process.env.PI_PLANNER_ONLY_MODE = "lite";
+	t.after(() => {
+		delete process.env.PI_PLANNER_ONLY_HANDOFF;
+		delete process.env.PI_PLANNER_ONLY_MODE;
+	});
+	return fakePi(undefined, undefined, { startReplacement: true, ...options });
+}
+
+const faultBrief = "Continue the parser migration with the previously agreed validation steps. ".repeat(5);
+const handoffCommand = (check, command = "handoff", ctx = check.replacementCtx) => check.commands.get("tech-lead").handler(command, ctx);
+const faultChain = check => check.appended.filter(entry => entry.customType === HANDOFF_CHAIN_ENTRY).map(entry => entry.data.count);
+const faultModes = check => check.appended.filter(entry => entry.customType === MODE_ENTRY).map(entry => entry.data.mode);
+const adoptedTransfer = check => check.replacementCtx.sessionManager.getBranch().find(entry => entry.customType === HANDOFF_TRANSFER_ENTRY).data;
+
+function autoHandoffFixture(t, options = { startReplacement: true }) {
+	process.env.PI_PLANNER_ONLY_HANDOFF = "auto";
+	process.env.PI_PLANNER_ONLY_MODE = "lite";
+	t.after(() => {
+		delete process.env.PI_PLANNER_ONLY_HANDOFF;
+		delete process.env.PI_PLANNER_ONLY_MODE;
+		rmSync(agentDir, { recursive: true, force: true });
+	});
+	return fakePi(undefined, undefined, options);
+}
+
+async function scheduleFaultBrief(check, { user = false } = {}) {
+	if (user) await handoffCommand(check, "handoff", check.ctx);
+	else await check.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 200_000, output: 0 } } }, check.ctx);
+	const result = await check.tools.get("handoff").execute("fault-brief", { brief: faultBrief, progress }, undefined, undefined, check.ctx);
+	assert.equal(result.details.ok, true, result.content[0].text);
+}
+
+async function assertNoAutomaticHandoff(check) {
+	const calls = check.sessionCalls.length, queued = check.sentUserMessages.length;
+	await check.handlers.get("agent_settled")({}, check.replacementCtx);
+	assert.equal(check.sessionCalls.length, calls, "agent_settled must not replace the session");
+	assert.equal(check.sentUserMessages.length, queued, "agent_settled must not queue the manual-only brief");
+}
+
+test("FI-1: appendCustomEntry failure puts the prompt in the editor without recording delivery", async t => {
+	const check = autoHandoffFixture(t, { startReplacement: true, setupThrows: true });
+	await check.handlers.get("session_start")({ reason: "new" }, check.ctx);
+	await scheduleFaultBrief(check, { user: true });
+	process.env.PI_PLANNER_ONLY_MODE = "off";
+	const newSession = check.ctx.newSession;
+	let replacement, prompt;
+	check.ctx.newSession = opts => (replacement = newSession({ ...opts, setup: sm => opts.setup({ ...sm, appendCustomEntry: (type, data) => {
+		prompt = data.prompt;
+		return sm.appendCustomEntry(type, data);
+	} }) }));
+	await assert.doesNotReject(handoffCommand(check, "handoff", check.ctx));
+	assert.equal(check.sessionCalls.length, 1);
+	await assert.doesNotReject(replacement);
+	assert.equal(check.withSessionError, undefined);
+	assert.ok(prompt?.includes(faultBrief));
+	assert.equal(check.replaced.editor.at(-1), prompt);
+	assert.match(check.replaced.notes.join("\n"), /appendCustomEntry boom.*brief was not sent.*tech-lead mode lite was not carried over \(now off\).*handoff chain count was not carried over/);
+	assert.equal(check.replaced.sent.length, 0);
+	assert.deepEqual(faultChain(check), []);
+});
+
+test("FI-2: a refused setModel leaves one manual retry and no automatic resend", async t => {
+	const options = { startReplacement: true, setModelResult: false };
+	const check = autoHandoffFixture(t, options);
+	await scheduleFaultBrief(check);
+	await handoffCommand(check, "handoff", check.ctx);
+	assert.match(check.replaced.notes.join("\n"), /settings could not be restored \(host refused model provider-a\/model-a\)/);
+	assert.equal(check.replaced.sent.length, 0);
+	options.setModelResult = true;
+	await assertNoAutomaticHandoff(check);
+	await handoffCommand(check);
+	assert.equal(check.sessionCalls.length, 2);
+	assert.deepEqual(check.replaced.sent, [adoptedTransfer(check).prompt]);
+	assert.ok(check.replaced.sent[0].includes(faultBrief));
+});
+
+test("FI-3: rejectAfterInput preserves the recorded count and only allows manual retry", async t => {
+	const check = autoHandoffFixture(t, { startReplacement: true, rejectAfterInput: true });
+	await scheduleFaultBrief(check);
+	await handoffCommand(check, "handoff", check.ctx);
+	const transfer = adoptedTransfer(check);
+	assert.notEqual(transfer.chain.recorded, transfer.chain.base, "acceptance must advance the Root count");
+	assert.deepEqual(faultChain(check), [transfer.chain.base, transfer.chain.recorded]);
+	assert.match(check.replaced.notes.join("\n"), /could not be confirmed \(send interrupted after input\)/);
+	await assertNoAutomaticHandoff(check);
+	assert.deepEqual(await check.handlers.get("input")({ type: "input", text: transfer.prompt, source: "extension" }, check.replacementCtx), { action: "handled" });
+	// Observe the manual retry request without starting another delivery of an uncertain turn.
+	let manualRetries = 0;
+	check.replacementCtx.newSession = async () => { manualRetries++; return { cancelled: true }; };
+	await handoffCommand(check);
+	assert.equal(manualRetries, 1, "the uncertain brief must remain available for manual retry");
+	assert.deepEqual(check.replaced.sent, [transfer.prompt]);
+	assert.equal(faultChain(check).at(-1), transfer.chain.recorded);
+});
+
+test("FI-5: replacement delivers without any old pi or ctx access", async t => {
+	const check = autoHandoffFixture(t, { startReplacement: true, invalidateSource: true });
+	await scheduleFaultBrief(check);
+	await handoffCommand(check, "handoff", check.ctx);
+	const transfer = adoptedTransfer(check);
+	assert.deepEqual(check.replaced.sent, [transfer.prompt]);
+	assert.deepEqual(faultChain(check), [transfer.chain.base, transfer.chain.recorded]);
+	assert.equal(check.oldModelCalls(), 0, "old pi.setModel must not be called");
+	assert.equal(check.oldAppendEntryCalls(), 0, "old pi.appendEntry must not be called");
+	assert.deepEqual(check.staleSourceAccesses, [], "old pi/ctx must not be used, even from a swallowed error path");
+});
+
+test("FI-6c: off while adopt is suspended suppresses late input and discards the brief", { timeout: 5000 }, async t => {
+	const started = Promise.withResolvers(), release = Promise.withResolvers();
+	const check = autoHandoffFixture(t, { startReplacement: true, onSetModel: async () => {
+		started.resolve();
+		await release.promise;
+	} });
+	await scheduleFaultBrief(check);
+	const dispatch = handoffCommand(check, "handoff", check.ctx);
+	try {
+		await Promise.race([started.promise, dispatch.then(() => assert.fail("handoff finished without suspending model restore"))]);
+		await handoffCommand(check, "off");
+	} finally {
+		release.resolve();
+		await dispatch;
+	}
+	const transfer = adoptedTransfer(check);
+	assert.notEqual(transfer.chain.recorded, transfer.chain.base);
+	// off fails withSession's mode check. Inject the late delivery separately to exercise input suppression.
+	assert.deepEqual(await check.handlers.get("input")({ type: "input", text: transfer.prompt, source: "extension" }, check.replacementCtx), { action: "handled" });
+	assert.match(check.replaced.notes.join("\n"), /stale handoff delivery suppressed/);
+	assert.equal(check.replaced.sent.length, 0);
+	assert.deepEqual(faultChain(check), [transfer.chain.base]);
+	await handoffCommand(check);
+	assert.equal(check.sessionCalls.length, 1, "off during adopt must discard the retryable brief");
+	assert.equal(check.replaced.sent.length, 0);
+});
+
+for (const [outcome, setModelThrowOnce] of [["successful", false], ["failed", true]]) {
+	test(`FI-6d: off after ${outcome} adopt keeps the brief for one manual retry`, async t => {
+		let starts = 0;
+		const check = autoHandoffFixture(t, { startReplacement: true, setModelThrowOnce,
+			afterSessionStart: async (_handlers, commands, ctx) => {
+				if (starts++ === 0) await commands.get("tech-lead").handler("off", ctx);
+			},
+		});
+		await scheduleFaultBrief(check);
+		await handoffCommand(check, "handoff", check.ctx);
+		const transfer = adoptedTransfer(check);
+		assert.equal(faultModes(check).at(-1), "off");
+		if (setModelThrowOnce) assert.match(check.replaced.notes.join("\n"), /settings could not be restored \(setModel boom\)/);
+		else assert.deepEqual(check.activeModel(), { provider: transfer.selection.provider, id: transfer.selection.id });
+		assert.equal(check.replaced.sent.length, 0);
+		await assertNoAutomaticHandoff(check);
+		const calls = check.sessionCalls.length;
+		await handoffCommand(check);
+		assert.equal(check.sessionCalls.length, calls + 1, "off after adopt must preserve the pending brief");
+		assert.deepEqual(check.replaced.sent, [adoptedTransfer(check).prompt]);
+		assert.ok(check.replaced.sent[0].includes(faultBrief));
+		assert.equal(faultModes(check).at(-1), transfer.mode);
+	});
+}
+
+test("FI-7: takeTransfer adopts a transfer only once on repeated new session_start", async t => {
+	const check = autoHandoffFixture(t);
+	await check.handlers.get("session_start")({ reason: "new" }, check.ctx);
+	await scheduleFaultBrief(check);
+	process.env.PI_PLANNER_ONLY_MODE = "off";
+	await handoffCommand(check, "handoff", check.ctx);
+	assert.equal(faultModes(check).at(-1), adoptedTransfer(check).mode);
+	assert.notEqual(initialMode(), adoptedTransfer(check).mode);
+	const chain = faultChain(check), calls = check.modelCalls(), modes = faultModes(check);
+	assert.equal(calls, 1, "the first session_start must restore the source model");
+	const start = check.handlers.get("session_start");
+	await start({ reason: "new" }, check.replacementCtx);
+	assert.deepEqual(faultChain(check), chain, "the second session_start must not rewrite the base count");
+	assert.deepEqual(faultModes(check), [...modes, initialMode()]);
+	assert.equal(check.modelCalls(), calls);
+});
+
+test("FI-8a: confirm handoff keeps a failed model restore available for manual editor retry", async t => {
+	const check = confirmHandoffFixture(t, { setModelThrowOnce: true });
+	await scheduleConfirmBrief(check, "confirm-restore-failure");
+	await check.commands.get("tech-lead").handler("handoff", check.ctx);
+	assert.equal(check.replaced.editor.length, 0);
+	assert.equal(check.replaced.sent.length, 0);
+	assert.ok(check.replaced.notes.some(note => /\/tech-lead handoff.*retry.*drop/i.test(note)));
+	const calls = check.sessionCalls.length;
+	const messages = check.sentUserMessages.length;
+	await check.handlers.get("agent_settled")({}, check.replacementCtx);
+	assert.equal(check.sessionCalls.length, calls);
+	assert.equal(check.sentUserMessages.length, messages, "failed restore must not queue a retry");
+	await check.commands.get("tech-lead").handler("handoff", check.replacementCtx);
+	assert.equal(check.replaced.editor.length, 1);
+	assert.ok(check.replaced.editor[0].includes(confirmBrief));
+	assert.equal(check.replaced.sent.length, 0);
+});
+
+test("FI-8b: confirm handoff falls back to the editor when writing the transfer fails", async t => {
+	const check = confirmHandoffFixture(t, { setupThrows: true });
+	await scheduleConfirmBrief(check, "confirm-setup-failure");
+	await check.commands.get("tech-lead").handler("handoff", check.ctx);
+	assert.equal(check.replaced.editor.length, 1);
+	assert.ok(check.replaced.editor[0].includes(confirmBrief));
+	assert.match(check.replaced.notes.join("\n"), /brief was not sent and was placed in the editor/);
+	await check.commands.get("tech-lead").handler("handoff", check.replacementCtx);
+	assert.equal(check.replaced.editor.length, 1);
+	assert.match(check.sentUserMessages.at(-1)?.[0], /Call the handoff tool/);
+});
+
+test("FI-8c: a late confirm model restore failure does not replace a fresh Root brief", { timeout: 5000 }, async t => {
+	const started = Promise.withResolvers(), release = Promise.withResolvers();
+	let modelAttempts = 0;
+	const check = confirmHandoffFixture(t, { onSetModel: async () => {
+		if (modelAttempts++ !== 0) return;
+		started.resolve();
+		await release.promise;
+		throw new Error("late old model failure");
+	} });
+	await scheduleConfirmBrief(check, "confirm-old-root");
+	const dispatch = check.commands.get("tech-lead").handler("handoff", check.ctx);
+	const freshBrief = "Fresh Root work: validate the replacement parser, not the original migration. ".repeat(5);
+	try {
+		await Promise.race([started.promise, dispatch.then(() => assert.fail("handoff finished without suspending model restore"))]);
+		// Re-raise context in the new instance; do not request a user handoff, which would send instead of editing.
+		await scheduleConfirmBrief(check, "confirm-fresh-root", freshBrief, check.replacementCtx);
+	} finally {
+		release.resolve();
+		await dispatch;
+	}
+	await check.commands.get("tech-lead").handler("handoff", check.replacementCtx);
+	assert.ok(check.replaced.editor.at(-1)?.includes(freshBrief), "the editor must contain the fresh brief");
+	assert.ok(!check.replaced.editor.at(-1).includes(confirmBrief), "the late failure must not restore the old brief");
+});

@@ -33,8 +33,7 @@ function handoffPreference(): HandoffMode | undefined {
 
 export function handoffModeSetting(env: NodeJS.ProcessEnv): { mode: HandoffMode; source: "env" | "persisted" | "default" } {
 	if (env.PI_PLANNER_ONLY_HANDOFF?.trim()) {
-		const value = env.PI_PLANNER_ONLY_HANDOFF.trim().toLowerCase();
-		return { mode: value === "confirm" || value === "auto" ? value : "off", source: "env" };
+		return { mode: loadConfig(env).handoffMode, source: "env" };
 	}
 	const saved = handoffPreference();
 	return saved ? { mode: saved, source: "persisted" } : { mode: "off", source: "default" };
@@ -79,28 +78,51 @@ interface HandoffRuntime {
 	mode(): PlannerMode;
 }
 
-// Pi replaces extension instances during newSession. Only this module chooses
-// the live owner; callers never transfer a pending brief between instances.
-let activeHandoff: RootHandoff | undefined;
-let nextHandoffMode: PlannerMode | undefined;
-let nextHandoffChain: number | undefined;
-export function takeHandoffMode(): PlannerMode | undefined {
-	const mode = nextHandoffMode;
-	nextHandoffMode = undefined;
-	return mode;
-}
-/** Written by the new session's `session_start` before the mode entry, so the mode entry stays last. */
-export function takeHandoffChain(): number | undefined {
-	const count = nextHandoffChain;
-	nextHandoffChain = undefined;
-	return count;
-}
 const result = (text: string, ok: boolean) => ({ content: [{ type: "text" as const, text }], details: { ok } });
 export type NativeActivity = "idle" | "busy" | "unknown (timeout after 3s)" | `unknown (timeout after ${number}ms)` | "unknown (transport error)" | "unknown (failure reply)" | "unknown (invalid response)";
 const record = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const nonnegativeInteger = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const terminalStates = new Set(["complete", "failed", "partial", "paused", "stopped", "rejected"]);
 export const HANDOFF_CHAIN_ENTRY = "planner-only-handoff-chain";
+export const HANDOFF_TRANSFER_ENTRY = "planner-only-handoff-transfer";
+export const MODE_ENTRY = "planner-only-mode";
+
+export interface HandoffTransfer {
+	version: 1;
+	id: string;
+	mode: PlannerMode;
+	chain: { base: number; recorded: number };
+	path: "send" | "editor";
+	selection: NonNullable<PendingHandoff["selection"]>;
+	pending: Pick<PendingHandoff, "brief" | "progress" | "origin" | "cwd">;
+	prompt: string;
+}
+
+export function transferOf(raw: unknown): HandoffTransfer | undefined {
+	const data = record(raw);
+	if (data?.version !== 1) return;
+	const { id, mode, path, prompt } = data;
+	const chain = record(data.chain), selection = record(data.selection), pending = record(data.pending);
+	if (typeof id !== "string" || !id || (mode !== "off" && mode !== "native" && mode !== "lite") ||
+		(path !== "send" && path !== "editor") || typeof prompt !== "string" || !prompt ||
+		!chain || !nonnegativeInteger(chain.base) || !nonnegativeInteger(chain.recorded) ||
+		!selection || typeof selection.provider !== "string" || typeof selection.id !== "string" ||
+		(selection.thinkingLevel !== undefined && typeof selection.thinkingLevel !== "string") ||
+		!pending || typeof pending.brief !== "string" || typeof pending.cwd !== "string" ||
+		(pending.origin !== "user" && pending.origin !== "root") ||
+		(pending.progress !== undefined && typeof pending.progress !== "string")) return;
+	return {
+		version: 1, id, mode, path, prompt,
+		chain: { base: chain.base, recorded: chain.recorded },
+		selection: { provider: selection.provider, id: selection.id, thinkingLevel: selection.thinkingLevel },
+		pending: { brief: pending.brief, cwd: pending.cwd, origin: pending.origin, progress: pending.progress },
+	};
+}
+
+function transferEntry(raw: unknown): HandoffTransfer | undefined {
+	const entry = record(raw);
+	if (entry?.type === "custom" && entry.customType === HANDOFF_TRANSFER_ENTRY) return transferOf(entry.data);
+}
 /** Consecutive Root deliveries since the last real user input; `unknown` counts as at the limit. */
 type HandoffChain = number | "unknown";
 
@@ -150,13 +172,85 @@ export class RootHandoff {
 	#pending: PendingHandoff | undefined;
 	#requested = false;
 	#revision = 0;
-	#inputRevision = 0;
 	#dispatching = false;
 	#scheduleInFlight: PendingHandoff | undefined;
+	#transfer: { id: string; prompt: string; recorded: number; mode: PlannerMode; status: "adopted" | "accepted" | "failed" | "suppressed" } | undefined;
+	#adopted: PendingHandoff | undefined;
+	#adopting: string | undefined;
+	#adoptedId: string | undefined;
 
 	constructor(runtime: HandoffRuntime) {
 		this.#runtime = runtime;
-		activeHandoff = this;
+	}
+
+	takeTransfer(branch: readonly unknown[]): HandoffTransfer | undefined {
+		for (let i = branch.length - 1; i >= 0; i--) {
+			const transfer = transferEntry(branch[i]);
+			if (!transfer) continue;
+			if (transfer.id === this.#adoptedId) return;
+			this.#adoptedId = transfer.id;
+			return transfer;
+		}
+	}
+
+	async adopt(transfer: HandoffTransfer, ctx: ExtensionContext): Promise<void> {
+		this.#adopting = transfer.id;
+		const revisionAtEntry = this.#revision;
+		const { id, mode, prompt, selection, path } = transfer;
+		const stillCurrent = () => path === "send"
+			? this.#transfer?.id === id && this.#transfer.status === "adopted"
+			: this.#revision === revisionAtEntry && this.#pending === undefined;
+		const install = (status: "adopted" | "failed") => {
+			this.#pending = this.#adopted = { ...transfer.pending, sourceMode: mode, sessionFile: this.#runtime.host.sessionFile(ctx), selection, manualOnly: true };
+			this.#transfer = { id, prompt, recorded: transfer.chain.recorded, mode, status };
+		};
+		try {
+			if (path === "send") install("adopted");
+			const pi = this.#runtime.pi;
+			const model = ctx.modelRegistry.find(selection.provider, selection.id);
+			if (!model) throw new Error(`model ${selection.provider}/${selection.id} is unavailable in the new session`);
+			if (!await pi.setModel(model)) throw new Error(`host refused model ${selection.provider}/${selection.id}`);
+			if (!stillCurrent()) return;
+			if (selection.thinkingLevel !== undefined) (pi.setThinkingLevel as (level: string) => void)(selection.thinkingLevel);
+			const current = ctx.model;
+			if (!current || current.provider !== selection.provider || current.id !== selection.id) throw new Error(`active model did not match ${selection.provider}/${selection.id}`);
+			if (selection.thinkingLevel !== undefined && ctx.thinkingLevel !== selection.thinkingLevel) throw new Error(`thinking level did not match ${selection.thinkingLevel}`);
+		} catch (error) {
+			if (!stillCurrent()) return;
+			try {
+				if (path === "editor") install("failed");
+				else if (this.#transfer) this.#transfer.status = "failed";
+				const reason = error instanceof Error ? error.message : String(error);
+				const notice = `handoff settings could not be restored (${reason}); brief was not sent. Run /tech-lead handoff to retry, or /tech-lead handoff drop to discard it. Root's next handoff call will replace this brief.`;
+				try { ctx.ui.notify(notice, "warning"); }
+				catch { this.#runtime.host.sendMessage({ customType: "planner-only-handoff", content: `[planner-only] ${notice}`, display: true }); }
+			} catch { /* The replacement may no longer be available. */ }
+		} finally {
+			if (this.#adopting === id) this.#adopting = undefined;
+		}
+	}
+
+	deliveryInput(event: { source: string; text: string }, ctx: ExtensionContext): { action: "handled" } | undefined {
+		const transfer = this.#transfer;
+		if (event.source !== "extension" || !transfer || event.text !== transfer.prompt) return;
+		const ownsBrief = this.#adopted !== undefined && this.#pending === this.#adopted;
+		const sameMode = this.#runtime.mode() === transfer.mode;
+		if (transfer.status === "adopted" && sameMode && ownsBrief) {
+			if (this.#chain(ctx) !== transfer.recorded) this.#writeChain(transfer.recorded);
+			transfer.status = "accepted";
+			return;
+		}
+		if (transfer.status === "suppressed" || (transfer.status === "adopted" && (!sameMode || !ownsBrief))) {
+			try { ctx.ui.notify("tech-lead: stale handoff delivery suppressed", "info"); } catch { /* Already suppressed. */ }
+		}
+		return { action: "handled" };
+	}
+
+	messageEnd(message: unknown): void {
+		if (this.#transfer?.status !== "accepted" || userText(message) !== this.#transfer.prompt) return;
+		if (this.#pending === this.#adopted) this.#pending = undefined;
+		this.#adopted = undefined;
+		this.#transfer = undefined;
 	}
 
 	/** A new conversation discards its pending brief and explicit request. */
@@ -164,10 +258,18 @@ export class RootHandoff {
 		this.#revision++;
 		this.#pending = undefined;
 		this.#requested = false;
+		if (this.#transfer) this.#transfer.status = "suppressed";
+		this.#adopted = undefined;
 	}
 
-	/** Turning Lite off cancels a pending dispatch, as before. */
-	deactivate(): void { this.#revision++; this.#pending = undefined; }
+	deactivate(): void {
+		this.#revision++;
+		const finishedTakeover = this.#adopting === undefined && this.#adopted !== undefined && this.#pending === this.#adopted
+			&& (this.#transfer?.status === "adopted" || this.#transfer?.status === "failed");
+		if (!finishedTakeover) this.#pending = undefined;
+		if (this.#transfer) this.#transfer.status = "suppressed";
+		this.#adopted = undefined;
+	}
 
 	/** Consecutive Root deliveries and the configured cap, for the status line. */
 	chain(ctx: ExtensionContext): { count: HandoffChain; limit: number } {
@@ -177,8 +279,12 @@ export class RootHandoff {
 	/** A real user turn breaks the chain; injected messages must not call this. */
 	userInput(ctx: ExtensionContext): void {
 		if (this.#runtime.mode() === "off") return;
-		this.#inputRevision++;
 		if (this.#chain(ctx) !== 0) this.#writeChain(0);
+		if (this.#transfer?.status === "adopted" || this.#transfer?.status === "accepted") {
+			if (this.#pending === this.#adopted) this.#pending = undefined;
+			this.#adopted = undefined;
+			this.#transfer.status = "suppressed";
+		}
 	}
 
 	#chain(ctx: ExtensionContext): HandoffChain {
@@ -313,6 +419,10 @@ export class RootHandoff {
 			this.#runtime.pi.sendUserMessage(`[planner-only] The user asked for a handoff${goal ? ` (next goal: ${goal})` : ""}. Call the handoff tool now with a complete brief.`, ctx.isIdle?.() ? undefined : { deliverAs: "followUp" });
 		} else if (!this.#dispatching && this.#scheduleInFlight !== this.#pending) {
 			this.#dispatching = true;
+			if (this.#pending === this.#adopted) {
+				this.#adopted = undefined;
+				if (this.#transfer) this.#transfer.status = "suppressed";
+			}
 			try { await this.#dispatch(this.#pending, ctx); }
 			finally { this.#dispatching = false; }
 		}
@@ -385,77 +495,93 @@ export class RootHandoff {
 				return;
 			}
 		}
-		let delivery: "pending" | "sending" | "sent" | "editor" = "pending";
-		let replacementOwner: RootHandoff | undefined;
-		let ownsReplacement: (() => boolean) | undefined;
+		const { brief, progress, origin, cwd, selection } = handoff;
+		const transfer: HandoffTransfer = {
+			version: 1, id: randomUUID(), mode: handoff.sourceMode, chain: { base, recorded },
+			path: editorPath ? "editor" : "send", selection, pending: { brief, progress, origin, cwd }, prompt,
+		};
+		let replaced = false;
+		let transferWritten = false;
+		let setupError: string | undefined;
 		try {
-			nextHandoffMode = handoff.sourceMode;
-			// Until the replacement is ready to publish, an unsent brief must not
-			// advance the new session's inherited chain.
-			nextHandoffChain = base;
-			const result = await ctx.newSession({ parentSession: handoff.sessionFile, withSession: async (rctx) => {
-				replacementOwner = activeHandoff;
-				const owner = replacementOwner;
-				const ownerRevision = owner ? owner.#revision : undefined;
-				const ownerInputRevision = owner ? owner.#inputRevision : undefined;
-				const ownerPending = owner ? owner.#pending : undefined;
-				ownsReplacement = () => !!owner && activeHandoff === owner && owner.#revision === ownerRevision && owner.#inputRevision === ownerInputRevision && owner.#pending === ownerPending;
+			const result = await ctx.newSession({ parentSession: handoff.sessionFile, setup: async (sm) => {
+				replaced = true;
 				try {
-					rctx.ui.notify("tech-lead: handoff from previous session", "info");
-					if (!owner || owner.#runtime.mode() !== handoff.sourceMode) throw new Error("source mode was not restored");
-					const selection = handoff.selection;
-					if (!selection) throw new Error("source model selection is missing");
-					const pi = owner.#runtime.pi;
-					if (!pi) throw new Error("live host model bridge is unavailable");
-					const model = rctx.modelRegistry.find(selection.provider, selection.id);
-					if (!model) throw new Error(`model ${selection.provider}/${selection.id} is unavailable in the new session`);
-					if (!await pi.setModel(model)) throw new Error(`host refused model ${selection.provider}/${selection.id}`);
-					if (!ownsReplacement()) return;
-					if (selection.thinkingLevel !== undefined) (pi.setThinkingLevel as (level: string) => void)(selection.thinkingLevel);
+					sm.appendCustomEntry(HANDOFF_TRANSFER_ENTRY, transfer);
+					transferWritten = true;
+				} catch (error) { setupError = error instanceof Error ? error.message : String(error); }
+			}, withSession: async (rctx) => {
+				let delivery: "pending" | "sending" | "sent" | "editor" = "pending";
+				let currentMode: PlannerMode | undefined;
+				try { rctx.ui.notify("tech-lead: handoff from previous session", "info"); } catch { /* Informational only. */ }
+				try {
+					const branch = rctx.sessionManager.getBranch();
+					let transferIndex = -1, modeIndex = -1, chainIndex = -1;
+					for (let i = branch.length - 1; i >= 0; i--) {
+						const entry = branch[i];
+						if (modeIndex === -1 && entry.type === "custom" && entry.customType === MODE_ENTRY) modeIndex = i;
+						if (chainIndex === -1 && chainCount(entry) !== undefined) chainIndex = i;
+						if (transferEntry(entry)?.id === transfer.id) { transferIndex = i; break; }
+					}
+					transferWritten = transferIndex !== -1;
+					const modeEntry = record(branch[modeIndex]);
+					const mode = record(modeEntry?.data)?.mode;
+					if (mode === "off" || mode === "native" || mode === "lite") currentMode = mode;
+					if (setupError !== undefined || !transferWritten) throw new Error("handoff transfer entry is missing");
+					const changed = (item: string) => new Error(`handoff state changed or was not restored in the new session (${item})`);
+					if (chainIndex <= transferIndex || chainCount(branch[chainIndex]) !== base) throw changed("chain count");
+					if (modeIndex <= transferIndex || currentMode !== transfer.mode) throw changed("mode");
 					const current = rctx.model;
-					if (!current || current.provider !== selection.provider || current.id !== selection.id) throw new Error(`active model did not match ${selection.provider}/${selection.id}`);
-					if (selection.thinkingLevel !== undefined && rctx.thinkingLevel !== selection.thinkingLevel) throw new Error(`thinking level did not match ${selection.thinkingLevel}`);
-					// Complete all context access before sendUserMessage, which can run a whole
-					// new Root turn and replace this session before it returns.
-					if (owner.#chain(rctx) !== recorded) owner.#writeChain(recorded);
+					if (!current || current.provider !== selection.provider || current.id !== selection.id) throw changed("model");
+					if (selection.thinkingLevel !== undefined && rctx.thinkingLevel !== selection.thinkingLevel) throw changed("thinking level");
 					if (editorPath) {
-						const progress = handoff.progress ? `\n${handoff.progress}` : "";
-						if (capped) rctx.ui.notify(`已连续自动交接 ${base} 次，请检查简报后提交${progress}`, "info");
-						else rctx.ui.notify(`Handoff ready. Submit when ready.${selection.thinkingLevel === undefined ? " Thinking level was not carried over." : ""}${progress}`, "info");
+						const progressNotice = progress ? `\n${progress}` : "";
+						if (capped) rctx.ui.notify(`已连续自动交接 ${base} 次，请检查简报后提交${progressNotice}`, "info");
+						else rctx.ui.notify(`Handoff ready. Submit when ready.${selection.thinkingLevel === undefined ? " Thinking level was not carried over." : ""}${progressNotice}`, "info");
 						rctx.ui.setEditorText(prompt);
 						delivery = "editor";
 					} else {
 						if (selection.thinkingLevel === undefined) rctx.ui.notify("Thinking level was not carried over.", "info");
 						delivery = "sending";
+						// The delivered turn can replace this session before the call returns.
 						await rctx.sendUserMessage(prompt);
 						delivery = "sent";
 					}
 				} catch (error) {
-					if (!owner || !ownsReplacement() || delivery === "sent" || delivery === "editor") return;
-					const reason = error instanceof Error ? error.message : String(error);
-					owner.#defer({ ...handoff, selection: handoff.selection });
-					if (delivery === "pending") owner.#writeChain(base);
-					const status = delivery === "sending" ? `handoff delivery could not be confirmed (${reason}); check the session before retrying to avoid a duplicate` : `handoff settings could not be restored (${reason}); brief was not sent`;
-					const notice = `${status}. Run /tech-lead handoff to retry, or /tech-lead handoff drop to discard it. Root's next handoff call will replace this brief.`;
+					if (delivery === "sent" || delivery === "editor") return;
+					const firstError = setupError ?? (error instanceof Error ? error.message : String(error));
+					let notice: string;
+					if (setupError !== undefined || !transferWritten) {
+						let placement = "was placed in the editor";
+						try { rctx.ui.setEditorText(prompt); } catch { placement = "could not be placed in the editor"; }
+						notice = `handoff data could not be written (${firstError}); brief was not sent and ${placement}; tech-lead mode ${transfer.mode} was not carried over (now ${currentMode ?? "unknown"}), check /tech-lead status; the handoff chain count was not carried over`;
+					} else if (delivery === "sending") {
+						notice = `handoff delivery could not be confirmed (${firstError}); check the session before retrying to avoid a duplicate. Run /tech-lead handoff to retry, or /tech-lead handoff drop to discard it.`;
+					} else {
+						const pending = editorPath ? "If a failed restore kept the brief for manual retry" : "If the brief is still pending in this session";
+						const discarded = editorPath ? "." : "; it was not kept if it was dropped, replaced, or followed by your own message.";
+						notice = `handoff was not sent (${firstError}). ${pending}, run /tech-lead handoff to retry, or /tech-lead handoff drop to discard it${discarded}`;
+					}
 					try { rctx.ui.notify(notice, "warning"); }
-					catch { owner.#runtime.host.sendMessage({ customType: "planner-only-handoff", content: `[planner-only] ${notice}`, display: true }); }
+					catch {
+						try { await rctx.sendMessage({ customType: "planner-only-handoff", content: `[planner-only] ${notice}`, display: true }); }
+						catch { /* Delivery may have already replaced this context. */ }
+					}
 				}
 			} });
-			if (result?.cancelled && delivery === "pending") {
-				if (activeHandoff !== this) return;
+			if (result?.cancelled && !replaced) {
 				this.#defer(handoff);
 				ctx.ui.notify("handoff cancelled; run /tech-lead handoff to retry, or /tech-lead handoff drop to discard it. Root's next handoff call will replace this brief.", "warning");
 			} else this.deactivate();
 		} catch (error) {
-			if (delivery !== "pending" || activeHandoff !== (replacementOwner ?? this) || (ownsReplacement && !ownsReplacement())) return;
-			const liveHandoff = replacementOwner ?? this;
-			liveHandoff.#defer(handoff);
+			if (replaced) return;
+			this.#defer(handoff);
 			const reason = error instanceof Error ? error.message : String(error);
 			try {
 				ctx.ui.notify(`handoff failed (${reason}); run /tech-lead handoff to retry, or /tech-lead handoff drop to discard it. Root's next handoff call will replace this brief.`, "warning");
 			} catch {
 				// Session replacement invalidates the old command context.
 			}
-		} finally { nextHandoffMode = undefined; nextHandoffChain = undefined; }
+		}
 	}
 }

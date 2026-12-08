@@ -26,11 +26,19 @@ function harness() {
 		get model() { return model; }, get thinkingLevel() { return thinking; },
 		modelRegistry: { find: (provider, id) => ({ provider, id }) },
 		ui: { notify: message => notices.push(message), setStatus() {}, setEditorText: message => editor.push(message), theme: { fg: (_c, s) => s } },
-		sendUserMessage: async message => sent.push(message),
-		newSession: async ({ withSession }) => {
+		// The host dispatches extension input before accepting a user message.
+		sendUserMessage: async message => {
+			const input = await handlers.get("input")({ type: "input", text: message, source: "extension" }, ctx);
+			if (input?.action === "handled") return;
+			sent.push(message);
+			await handlers.get("message_end")({ message: { role: "user", content: [{ type: "text", text: message }] } }, ctx);
+		},
+		newSession: async ({ setup, withSession }) => {
 			calls++;
 			branch = [];
 			model = { provider: "default", id: "two" }; thinking = "medium";
+			// Host: setup → new instance session_start → withSession.
+			await setup?.({ ...ctx.sessionManager, appendCustomEntry: (customType, data) => branch.push({ type: "custom", customType, data }) });
 			const next = makePi();
 			plannerOnly(next);
 			await handlers.get("session_start")({ reason: "new" }, ctx);

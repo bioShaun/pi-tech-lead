@@ -691,7 +691,7 @@ export async function gitCommit(run: GitRunner, cwd: string, message: string, pa
 	let text = stat;
 	if (files) {
 		const [header, ...remaining] = stat.split("\n");
-		text = [header, files, ...remaining].filter((line) => line !== undefined).join("\n");
+		text = [header, files, ...remaining].join("\n");
 	}
 	return { ok: true, text: clip(text, 3_000) };
 }
