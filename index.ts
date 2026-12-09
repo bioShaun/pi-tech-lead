@@ -163,6 +163,8 @@ export class PlannerSession {
 	rootContext: number | undefined;
 	contextWarned = false;
 	contextWarnedBusy = false;
+	/** Token of the probe that currently owns the context-warning claim. */
+	contextWarningOwner: object | undefined;
 	contextBusyCheckInFlight = false;
 	nativeChild: NativeChildSnapshot | undefined;
 	nativeGeneration = 0;
@@ -173,6 +175,7 @@ export class PlannerSession {
 		this.rootContext = undefined;
 		this.contextWarned = false;
 		this.contextWarnedBusy = false;
+		this.contextWarningOwner = undefined;
 		this.contextBusyCheckInFlight = false;
 		this.nativeChild = undefined;
 		this.nativeGeneration++;
@@ -226,22 +229,32 @@ export class PlannerSession {
 		if (context <= contextWarnThreshold()) {
 			this.contextWarned = false;
 			this.contextWarnedBusy = false;
+			this.contextWarningOwner = undefined;
 		}
 		this.totals.rootTokens += usage.tokens;
 		this.totals.rootCost += usage.cost;
 	}
 
-	/** True once per threshold crossing: the caller owns sending the warning. */
+	/** True once per threshold crossing: the caller owns sending the warning (token in contextWarningOwner). */
 	claimContextWarning(): boolean {
 		if (this.contextWarned || !this.highContext) return false;
 		this.contextWarned = true;
+		this.contextWarningOwner = {};
 		return true;
+	}
+
+	/** Release an abandoned claim so a later high-context turn can warn; a no-op if the claim was reset or re-claimed since. */
+	releaseContextWarning(owner: object): void {
+		if (this.contextWarningOwner !== owner) return;
+		this.contextWarned = false;
+		this.contextWarningOwner = undefined;
 	}
 
 	noteCompacted(): void {
 		this.rootContext = undefined;
 		this.contextWarned = false;
 		this.contextWarnedBusy = false;
+		this.contextWarningOwner = undefined;
 		this.contextBusyCheckInFlight = false;
 	}
 
@@ -639,6 +652,7 @@ async function onMessageEnd(runtime: PlannerRuntime, message: Parameters<typeof 
 	updateStatus(session, ctx, mode);
 	if (session.claimContextWarning()) {
 		if (mode === "native" && handoffMode() !== "off") {
+			const warningClaim = session.contextWarningOwner;
 			const generation = session.nativeGeneration;
 			const sessionId = ctx.sessionManager?.getSessionId?.();
 			const activity = await runtime.handoff.nativeActivity(100);
@@ -647,8 +661,20 @@ async function onMessageEnd(runtime: PlannerRuntime, message: Parameters<typeof 
 				session.nativeGeneration !== generation ||
 				ctx.sessionManager?.getSessionId?.() !== sessionId ||
 				!session.highContext
-			) return;
-			if (activity === "busy") {
+			) {
+				// session_tree / cost refresh bump nativeGeneration without resetting the claim; give it back
+				// so a later high-context turn warns. Only the still-owning probe, same session, still high.
+				if (
+					session.nativeGeneration !== generation &&
+					ctx.sessionManager?.getSessionId?.() === sessionId &&
+					session.highContext
+				) {
+					if (warningClaim) session.releaseContextWarning(warningClaim);
+				}
+				return;
+			}
+			// handoff refuses every non-idle activity (busy or unknown) and drops the brief, so unknown warns as busy.
+			if (activity !== "idle") {
 				session.contextWarnedBusy = true;
 				sendContextWarning(host, context, "busy");
 			} else {
