@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1000" width="1280" height="1000" role="img" aria-labelledby="title desc">
-  <title id="title">Role collaboration in pi-tech-lead (Native mode)</title>
+  <title id="title">Role collaboration in pi-tech-lead</title>
   <desc id="desc">User to Root to either a direct local path or an on-demand role route through scout, architect, worker and reviewer, converging on Root verification and delivery, with a busy-aware handoff guardrail.</desc>
 
   <defs>

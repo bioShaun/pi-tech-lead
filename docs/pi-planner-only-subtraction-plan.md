@@ -1,4 +1,4 @@
-# pi-planner-only 删减计划（lite 重写）
+# pi-tech-lead 删减计划（原 pi-planner-only，lite 重写）
 
 **日期：** 2026-09-24　**基线：** main `1b5e9ef`　**状态：** 提案
 
@@ -51,11 +51,11 @@
 | Native 再规划条件与执行摩擦交回 Root | ef87a05 / #56 | 未注明（cloud backlog 2，基于 #55） | 无 | `index.ts` `NATIVE_PROMPT`；`.scratch/native-root-dispatch/spec.md` 第 2、4 节；2026-12-07 双机取证：`worker` `contact_supervisor` 交回 125 / 275（45.5%），抽检均为真冲突/真边界问题 | 暂定-待证 | 待用户 |
 | Native oracle 访谈分工、可续用方案与规划期门闩（仅 spec 约定） | #60 | 未注明（cloud backlog 2，基于 #56） | 无 | `.scratch/native-root-dispatch/spec.md` 第 2、5–7 节；2026-12-07 双机取证：28/28 handoff 简报带方案/spec 引用，plan `reviewer` 21 次（`BLOCK` 11 / `PASS` 10）；`NATIVE_PROMPT` 现 1,176 字符 | 暂定-待证 | 待用户 |
 | `architect` agent | — | — | 无 | 本包 `agents/architect.md`；2026-12-07 双机取证：31 次（17 会话）耗 $129.36（均价 $4.17，占总费 19.0%，多起 60–105 轮扫库及 1 起 30 分钟超时；同期 `scout` 25 次仅 $0.52），已加 `toolBudget`（25/35）与前置 `scout` 约束待下一窗口复核 | 暂定-待证 | 待用户 |
-| Native 分角色 token/cost 占比条与状态明细 | — | `.scratch/stage3-orchestration-polish/issues/05` | 无 | 消费 `pi-subagents` 既有 `cost` v1 RPC 返回的 `children[]` 与 `unresolvedAsyncChildren`；仅在 Native 模式挂载 `belowEditor` 单行双比例条（同时展示各角色 `%tok` 与 `%$`）并在 `/planner-only status` 输出分角色下界，`setStatus` 单行与 Lite 模式保持不变；不占用 `NATIVE_PROMPT` 字符 | 保留-仅工程 | 待用户 |
+| Native 分角色 token/cost 占比条与状态明细 | — | `.scratch/stage3-orchestration-polish/issues/05` | 无 | 消费 `pi-subagents` 既有 `cost` v1 RPC 返回的 `children[]` 与 `unresolvedAsyncChildren`；仅在 Native 模式挂载 `belowEditor` 单行双比例条（同时展示各角色 `%tok` 与 `%$`）并在 `/tech-lead status` 输出分角色下界，`setStatus` 单行与 Lite 模式保持不变；不占用 `NATIVE_PROMPT` 字符 | 保留-仅工程 | 待用户 |
 | `planner-only-context` Native 忙态感知与空闲补提醒 | 本次优化 #1 | — | 防事故（真实发生） | `index.ts`、`handoff.ts`、`native-handoff.test.mjs`；双机 11-30~12-07 共 7 / 7 次 `handoff` `refused_busy` 丢简报均在收到 200k 预警后 1–2 步内立即发生；改为忙态先止损、空闲补提醒，不放宽双重忙态锁 | 保留-已证明 | 待用户 |
 | `architect` 探索工具预算（`toolBudget` 25/35）与增量修订约束 | 本次优化 #2 | — | 无（降费/防超时） | `agents/architect.md`、`index.ts` `NATIVE_PROMPT`、`contract.test.mjs`；双机 11-30~12-07 `architect` 均价 $4.17、单次高达 105 轮并出现 30 分钟超时，下窗口复核降费与超时清零效果 | 暂定-待证 | 待用户 |
 | 默认新会话模式切至 Native 并冻结 Lite 维护 | 本次收口 | `#07` | 无（收敛/减维护面） | `.scratch/stage3-orchestration-polish/issues/07-native-lite-convergence-decision.md`、`04-stage3-session-evidence-scan.md`；连续两窗口 Native 占比达标（97.7% → 100%）、零 Lite 独占锁/审计缺口事故、无子代理会话 0 次 ≥4 编辑越界 | 保留-仅工程 | 保留（用户 2026-12-07 拍板，#07） |
-| Native 子代理配置只读检查与 `/planner-only setup` | 本次提交 | — | 防事故/工程收口 | `native-setup.ts`、`scripts/setup-native.mjs`、`index.ts`、`native-setup.test.mjs`；Pi `install`/`update` 传 `--ignore-scripts`，改由 Native UI `session_start` 只读检查一次并提示（不自改 `settings.json`，零 `NATIVE_PROMPT` 字符占用），由用户显式运行 `/planner-only setup` 或独立脚本备份后幂等补齐 `reviewer-git.ts` / `git_review` 与可选 `architect.model` | 保留-仅工程 | 待用户 |
+| Native 子代理配置只读检查与 `/tech-lead setup` | 本次提交 | — | 防事故/工程收口 | `native-setup.ts`、`scripts/setup-native.mjs`、`index.ts`、`native-setup.test.mjs`；Pi `install`/`update` 传 `--ignore-scripts`，改由 Native UI `session_start` 只读检查一次并提示（不自改 `settings.json`，零 `NATIVE_PROMPT` 字符占用），由用户显式运行 `/tech-lead setup` 或独立脚本备份后幂等补齐 `reviewer-git.ts` / `git_review` 与可选 `architect.model` | 保留-仅工程 | 待用户 |
 
 ## 1. 现状规模
 

@@ -115,7 +115,7 @@
       }
     },
     "single-worker-claude": {
-      "description": "Native Sonnet 5.5 Root and worker with other builtins disabled and no planner-only plugin",
+      "description": "Native Sonnet 5.5 Root and worker with other builtins disabled and no tech-lead plugin",
       "mode": "native",
       "loadPlugin": false,
       "root": {

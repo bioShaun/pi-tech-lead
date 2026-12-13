@@ -4,7 +4,7 @@
 
 A role-routing layer for [pi-subagents](https://github.com/nicobailon/pi-subagents). It keeps your Root session a cheap orchestrator: Root splits work, dispatches children, and checks diffs and test output, while each specialist is dispatched only when it earns its cost.
 
-![Role collaboration in pi-tech-lead (Native mode)](docs/role-collaboration.en.svg)
+![Role collaboration in pi-tech-lead](docs/role-collaboration.en.svg)
 
 ## Install
 
@@ -39,7 +39,7 @@ Have architect draft a plan for splitting that into a reader and a writer.
 Have worker implement it, then run reviewer on the diff.
 ```
 
-The Root prompt decides when to do the work itself and when to route. The whole rule set is short and lives in [Native mode](docs/native-mode.md#routing-rules).
+The Root prompt decides when to do the work itself and when to route. The whole rule set is short and lives in [Routing rules and reference](docs/native-mode.md#routing-rules).
 
 ## What it adds
 
@@ -68,13 +68,11 @@ The four specialists are not a pipeline. Most tasks use one or two of them.
 
 | Command | Effect |
 |---|---|
-| `/tech-lead status` | Effective mode, next fresh-session mode, handoff mode and chain length, session totals, per-role shares. |
+| `/tech-lead status` | Session totals, per-role shares, handoff mode and chain length, and the effective configuration. |
 | `/tech-lead setup [--check \| --architect-model <provider/model>]` | Inspect (`--check`), or back up and configure `reviewer` and `architect`. Also `node <installed-dir>/scripts/setup-native.mjs`. |
 | `/tech-lead handoff [goal]` | Ask Root to write a brief and continue in a fresh session. `handoff drop` discards a retained brief. |
 | `/tech-lead handoff-status` | Are subagents `idle`, `busy`, or `unknown`? |
 | `/tech-lead handoff-mode [off\|confirm\|auto]` | View or persist the handoff mode. |
-| `/tech-lead native` / `lite` | Save the mode for the **next fresh session**. |
-| `/tech-lead on` / `off` | Legacy immediate Lite/off switch. |
 
 ## Models
 
@@ -95,26 +93,22 @@ Child models come from your `pi-subagents` settings; this extension never overri
 
 Without an `architect` override it inherits `subagents.defaultModel`, then Root's model. When Root runs on a mid-tier orchestrator, pin `architect` explicitly. An `oracle` override applies to `oracle` consultations only and never to `architect`.
 
-## Modes
+## How Root decides
 
-| Mode | Behavior |
-|---|---|
-| `native` (default) | `pi-subagents` runs the children; this extension adds routing, `architect`, `git_review`, usage bars, and handoff. Root works directly only when it already has the context and no investigation, test design, or independent review is needed (writing a new script or changing decision criteria does not count as local); citable plan contracts go to `architect`, and Root does not write the first draft of that plan itself. |
-| `lite` | Maintenance-frozen legacy mode with its own `delegate`, `git_audit`, and `git_commit` tools. See [Lite mode](docs/lite-mode.md). |
-| `off` | The extension does nothing; `pi-subagents` stays under its own control. |
+Root works directly only when it already has the context, the remaining change is explicit and local, and no further investigation, test design, or independent review is needed — writing a new script or changing decision criteria does not count as local. Everything else is routed by role: citable plan contracts go to `architect`, and Root does not write the first draft of that plan itself.
 
-Fresh-session priority: `PI_PLANNER_ONLY_MODE` → legacy `PI_PLANNER_ONLY` → saved `~/.pi/agent/planner-only.mode` → legacy `planner-only.off` marker → `native`. `/reload` and `/resume` keep the current session's mode, `/new` re-evaluates. Switching modes never switches models.
+The full rule set, including the stop-loss and the reviewer verdict criteria, is in [Routing rules and reference](docs/native-mode.md#routing-rules).
 
 ## Environment variables
 
 | Variable | Effect |
 |---|---|
-| `PI_PLANNER_ONLY_MODE=off\|native\|lite` | Mode for fresh sessions. An unknown non-empty value fails closed to `off`. |
+| `PI_PLANNER_ONLY_MODE=off` | Turns the extension off for fresh sessions. An unknown non-empty value also fails closed to `off`. |
 | `PI_PLANNER_ONLY_HANDOFF=off\|confirm\|auto` | Overrides the persisted handoff mode. |
 | `PI_PLANNER_ONLY_HANDOFF_AUTO_LIMIT` | Consecutive Root-initiated auto handoffs before pausing in the editor (default `3`). |
 | `PI_PLANNER_ONLY_CONTEXT_WARN_TOKENS` | Root context threshold for the delegation and handoff warning (default `150000`). |
 
-Environment variables and preference files keep their `planner-only` names so existing installs keep working — see the [compatibility surface](docs/native-mode.md#compatibility-surface). Lite has its own limits: [Lite environment variables](docs/lite-mode.md#environment-variables).
+Environment variables and preference files keep their `planner-only` names so existing installs keep working — see the [compatibility surface](docs/native-mode.md#compatibility-surface).
 
 ## If something feels off
 
@@ -134,11 +128,10 @@ Environment variables and preference files keep their `planner-only` names so ex
 
 | Doc | What's in it |
 |---|---|
-| [Native mode](docs/native-mode.md) | Routing rules, packaged agents, `git_review`, usage accounting, handoff modes, prompt-cache notes, every environment variable, compatibility surface. |
-| [Lite mode](docs/lite-mode.md) | The frozen legacy tools, role locks, `BLOCKED:` convention, Lite limits. |
+| [Routing rules and reference](docs/native-mode.md) | Routing rules, packaged agents, `git_review`, usage accounting, handoff modes, prompt-cache notes, every environment variable, compatibility surface. |
 | [Install guide for agents](docs/install.md) | A self-contained install and configuration procedure. |
-| [Orchestration evolution](docs/orchestration-evolution.md) | How the design went from Lite, to Native, to planning split out of Root. |
-| [Subtraction plan](docs/pi-planner-only-subtraction-plan.md) | The Lite rewrite and the mechanism ledger. |
+| [Orchestration evolution](docs/orchestration-evolution.md) | How the design reached role routing, and what it replaced. |
+| [Subtraction plan](docs/pi-planner-only-subtraction-plan.md) | The mechanism ledger and the reasoning behind the current design. |
 | [CHANGELOG](CHANGELOG.md) | Released changes. |
 
 ## Development

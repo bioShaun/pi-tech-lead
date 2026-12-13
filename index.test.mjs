@@ -347,11 +347,24 @@ try {
 	assert.ok(hasArchitectScoutGate(NATIVE_PROMPT), "Native prompt must require scout before architect and stop after 2 plan/impl review failures");
 	assert.equal(hasArchitectScoutGate(NATIVE_PROMPT.replace("派 architect 前缺源码定位先派 scout 收集清单，避免让 architect 扫库", "")), false, "architect-scout guard must catch a dropped scout-first rule");
 	assert.equal(hasArchitectScoutGate(NATIVE_PROMPT.replace("同一方案或实现连续 2 轮审查未过", "")), false, "architect-scout guard must catch a dropped 2-round plan/impl stop rule");
-	const nativeReadmeRow = (file) => readFileSync(new URL(file, import.meta.url), "utf8").split("\n").find((line) => line.startsWith("| `native`"));
-	assert.match(nativeReadmeRow("./README.md"), /writing a new script or changing decision criteria does not count as local/);
-	assert.match(nativeReadmeRow("./README.md"), /Root does not write the first draft of that plan itself/);
-	assert.match(nativeReadmeRow("./README.zh-CN.md"), /新写脚本或改判定口径不算局部/);
-	assert.match(nativeReadmeRow("./README.zh-CN.md"), /此时首份方案不由你自写/);
+	// The decision rules are user-facing documentation: the README section that states them must keep
+	// the local-work exception and the first-draft rule in both languages.
+	const readmeSection = (file, heading) => {
+		const lines = readFileSync(new URL(file, import.meta.url), "utf8").split("\n");
+		const start = lines.findIndex((line) => line.trim() === heading);
+		if (start < 0) return "";
+		const end = lines.findIndex((line, i) => i > start && line.startsWith("## "));
+		return lines.slice(start, end < 0 ? undefined : end).join("\n");
+	};
+	const statesDecisionRule = (section, phrases) => phrases.every((phrase) => section.includes(phrase));
+	const EN_DECISION_RULE = ["writing a new script or changing decision criteria does not count as local", "Root does not write the first draft of that plan itself"];
+	const ZH_DECISION_RULE = ["新写脚本或改判定口径不算局部", "此时首份方案不由你自写"];
+	const enDecisionSection = readmeSection("./README.md", "## How Root decides");
+	const zhDecisionSection = readmeSection("./README.zh-CN.md", "## Root 如何分流");
+	assert.ok(statesDecisionRule(enDecisionSection, EN_DECISION_RULE), "README must state the local-work exception and the first-draft rule");
+	assert.ok(statesDecisionRule(zhDecisionSection, ZH_DECISION_RULE), "README.zh-CN must state the local-work exception and the first-draft rule");
+	assert.equal(statesDecisionRule(enDecisionSection.replace(EN_DECISION_RULE[1], ""), EN_DECISION_RULE), false, "decision-rule guard must catch a dropped first-draft rule");
+	assert.equal(statesDecisionRule(zhDecisionSection.replace(ZH_DECISION_RULE[1], ""), ZH_DECISION_RULE), false, "decision-rule guard must catch a dropped first-draft rule");
 	assert.match(plannerPrompt(false), /"validator" runs checks and writes nothing/);
 	assert.match(plannerPrompt(true), /"validator" runs checks and writes nothing/);
 	assert.match(plannerPrompt(true), /Strict mode/);
@@ -850,7 +863,7 @@ try {
 	assert.equal(hc.sentMessages[0][0].customType, "planner-only-context");
 	assert.equal(hc.sentMessages[0][1].deliverAs, "steer");
 	assert.match(hc.sentMessages[0][0].content, /about 200k tokens/);
-	assert.match(hc.sentMessages[0][0].content, /^\[planner-only extension notice, not a user message\]/);
+	assert.match(hc.sentMessages[0][0].content, /^\[tech-lead extension notice, not a user message\]/);
 	assert.match(hc.sentMessages[0][0].content, /\/compact/);
 	assert.match(hc.sentMessages[0][0].content, /suggest the user run \/tech-lead handoff/);
 	assert.doesNotMatch(hc.sentMessages[0][0].content, /call the handoff tool/);
@@ -898,7 +911,7 @@ try {
 	assert.match(confirmWarning.sentMessages[0][0].content, /finish the current bounded operation.*brief in the editor for the user to submit/i);
 	for (const warning of [enabledWarning, confirmWarning]) {
 		const content = warning.sentMessages[0][0].content;
-		assert.match(content, /^\[planner-only extension notice, not a user message\]/);
+		assert.match(content, /^\[tech-lead extension notice, not a user message\]/);
 		assert.doesNotMatch(content, /even when continuing/i);
 		assert.match(content, /Report progress against the user's goal and stop only if all work requested by the user is complete, the user explicitly asked to pause, or continuing genuinely requires a user decision/);
 		assert.match(content, /Otherwise hand off authorized work that still advances the goal, including necessary prerequisites/);

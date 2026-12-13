@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1000" width="1280" height="1000" role="img" aria-labelledby="title desc">
-  <title id="title">pi-tech-lead 角色协作流程（Native 模式）</title>
+  <title id="title">pi-tech-lead 角色协作流程</title>
   <desc id="desc">用户到 Root，或走明确局部的直做路径，或按需分流到 scout、architect、worker、reviewer 四个角色，汇回 Root 核查 diff 与测试后交付；右侧为忙态感知的 handoff 护栏。</desc>
 
   <defs>

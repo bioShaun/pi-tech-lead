@@ -19,8 +19,8 @@
 | arm | 工具与路径 | 子角色模型与 thinking |
 | --- | --- | --- |
 | `direct-claude-sonnet` | Pi 默认工具，Root 直接完成任务 | 无子角色 |
-| `native-single-worker-claude` | 默认工具加 pi-subagents（`subagent`），关闭 planner-only 插件。只允许按需顺序委派 `worker`，Root 负责拆分和核验。 | worker 为 Sonnet / `medium` |
-| `stage3-claude` | 默认工具加 pi-subagents 和 planner-only 插件，按需使用 architect 和 reviewer | worker 为 Sonnet / `medium`，scout 为 Sonnet / `low`，architect、reviewer、oracle 为 Opus / `high` |
+| `native-single-worker-claude` | 默认工具加 pi-subagents（`subagent`），关闭 tech-lead 插件。只允许按需顺序委派 `worker`，Root 负责拆分和核验。 | worker 为 Sonnet / `medium` |
+| `stage3-claude` | 默认工具加 pi-subagents 和 tech-lead 插件，按需使用 architect 和 reviewer | worker 为 Sonnet / `medium`，scout 为 Sonnet / `low`，architect、reviewer、oracle 为 Opus / `high` |
 
 单 worker 路由使用 `single-worker-claude` 的角色禁用配置及任务前缀，Root 在运行时仍可能绕过。把非 worker 子调用记为路由偏离，同时记录每个角色的调用次数及 `stage3-claude` 实际使用 architect、reviewer 的情形。流程探针单列，交付验收对三组一致。来源见 [arms](../bench/arms/) 和 [模型配置](../bench/models.test.json)。
 

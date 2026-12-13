@@ -388,7 +388,7 @@ function sendContextWarning(host: HostAdapter, tokens: number, activity: "idle" 
 				: `${continuation} Auto mode submits it in a fresh session automatically. Do not fabricate a brief or force a session replacement.`;
 	host.sendMessage({
 		customType: "planner-only-context",
-		content: `[planner-only extension notice, not a user message] Root context is about ${formatTokens(tokens)} tokens (warning threshold ${formatTokens(contextWarnThreshold())}); every turn re-reads it. From now on delegate reading-heavy and multi-file work. ${advice}`,
+		content: `[tech-lead extension notice, not a user message] Root context is about ${formatTokens(tokens)} tokens (warning threshold ${formatTokens(contextWarnThreshold())}); every turn re-reads it. From now on delegate reading-heavy and multi-file work. ${advice}`,
 		display: true,
 	}, { deliverAs: "steer" });
 }
