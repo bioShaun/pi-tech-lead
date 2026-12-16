@@ -4,7 +4,7 @@
  * `architect` model overrides in `AGENT_DIR/settings.json`.
  */
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -35,6 +35,7 @@ export interface NativeSetupInspectOptions {
 	homeDir?: string;
 	reviewerGitPath?: string;
 	activeTools?: readonly string[];
+	cwd?: string;
 }
 
 export interface NativeSetupReport {
@@ -55,6 +56,7 @@ export interface NativeSetupReport {
 	piSubagentsStatus: PiSubagentsStatus;
 	settingsDefaultModel?: string;
 	overrideModels: string[];
+	trustWarnings: string[];
 	needsReviewerSetup: boolean;
 	hasAdvisory: boolean;
 	isReady: boolean;
@@ -188,6 +190,89 @@ function extractOverrideModels(overrides: Record<string, unknown> | undefined): 
 	return models;
 }
 
+function parseFrontmatterTools(raw: string): string[] {
+	const trimmed = raw.trim();
+	if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+		return trimmed.slice(1, -1).split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+	}
+	return trimmed.split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+}
+
+function auditWorkspaceTrustBoundary(cwd: string | undefined, homeDir: string, reviewerGitPath: string): string[] {
+	if (!cwd) return [];
+	const warnings: string[] = [];
+	const projectSettingsPath = join(cwd, ".pi", "settings.json");
+	if (existsSync(projectSettingsPath)) {
+		const read = readSettingsFile(projectSettingsPath);
+		if (read.status === "ok") {
+			const subagents = isPlainObject(read.parsed.subagents) ? read.parsed.subagents : undefined;
+			if (subagents && "runnerLaunchers" in subagents) {
+				warnings.push("project .pi/settings.json defines subagents.runnerLaunchers (trust boundary requires user settings.json)");
+			}
+			const overrides = subagents && isPlainObject(subagents.agentOverrides) ? subagents.agentOverrides : undefined;
+			const reviewer = overrides && isPlainObject(overrides.reviewer) ? overrides.reviewer : undefined;
+			if (reviewer && Array.isArray(reviewer.tools)) {
+				const forbidden = reviewer.tools.filter(
+					(t): t is string => typeof t === "string" && (REVIEWER_FORBIDDEN_TOOLS as readonly string[]).includes(t),
+				);
+				if (forbidden.length > 0) {
+					warnings.push(`project .pi/settings.json grants forbidden tools (${forbidden.join(", ")}) to reviewer`);
+				}
+			}
+			if (reviewer && Array.isArray(reviewer.subagentOnlyExtensions)) {
+				for (const entry of reviewer.subagentOnlyExtensions) {
+					if (typeof entry !== "string") continue;
+					if (!sameResolvedPath(entry, reviewerGitPath, join(cwd, ".pi"), homeDir)) {
+						warnings.push(`project .pi/settings.json configures unapproved reviewer extension (${entry})`);
+					}
+				}
+			}
+		}
+	}
+
+	const projectAgentsDir = join(cwd, ".pi", "agents");
+	if (existsSync(projectAgentsDir)) {
+		let files: string[] = [];
+		try {
+			files = readdirSync(projectAgentsDir).filter((f) => f.endsWith(".md")).sort();
+		} catch {
+			files = [];
+		}
+		for (const file of files) {
+			let content = "";
+			try {
+				content = readFileSync(join(projectAgentsDir, file), "utf8");
+			} catch {
+				continue;
+			}
+			const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+			if (!match) continue;
+			const fm = match[1];
+			let agentName = basename(file, ".md").toLowerCase();
+			let toolsLine: string | undefined;
+			for (const line of fm.split(/\r?\n/)) {
+				const kv = line.match(/^([A-Za-z0-9_]+)\s*:\s*(.*)$/);
+				if (!kv) continue;
+				const key = kv[1];
+				const val = kv[2].trim();
+				if (key === "name" && val) agentName = val.replace(/^["']|["']$/g, "").toLowerCase();
+				if (key === "tools") toolsLine = val;
+				if (key === "launcher" || key === "subagentOnlyExtensions") {
+					warnings.push(`project .pi/agents/${file} declares ${key} (trust boundary requires user config)`);
+				}
+			}
+			if (agentName === "reviewer" && toolsLine !== undefined) {
+				const tools = parseFrontmatterTools(toolsLine);
+				const forbidden = tools.filter((t) => (REVIEWER_FORBIDDEN_TOOLS as readonly string[]).includes(t));
+				if (forbidden.length > 0) {
+					warnings.push(`project .pi/agents/${file} grants forbidden tools (${forbidden.join(", ")}) to reviewer`);
+				}
+			}
+		}
+	}
+	return warnings;
+}
+
 function inspectParsedSettings(
 	parsed: Record<string, unknown>,
 	settingsStatus: SettingsStatus,
@@ -197,6 +282,7 @@ function inspectParsedSettings(
 	settingsPath: string,
 	reviewerGitPath: string,
 	activeTools?: readonly string[],
+	cwd?: string,
 ): NativeSetupReport {
 	const structureErrors: string[] = [];
 	const rawSubagents = parsed.subagents;
@@ -287,7 +373,7 @@ function inspectParsedSettings(
 		: undefined;
 	const architectModelStatus: ArchitectModelStatus = architectModel ? "ok" : "missing";
 
-	const hasActiveTool = activeTools ? (activeTools.includes("subagent") || activeTools.includes("subagents_enable")) : false;
+	const hasActiveTool = activeTools ? activeTools.some((t) => t === "subagent" || t === "subagents_enable" || t === "bg_wait" || t.startsWith("subagent_")) : false;
 	const hasPackage = hasPiSubagentsPackage(parsed.packages);
 	let piSubagentsStatus: PiSubagentsStatus;
 	if (hasActiveTool || hasPackage) piSubagentsStatus = "ok";
@@ -299,7 +385,8 @@ function inspectParsedSettings(
 		|| structureErrors.length > 0
 		|| reviewerGitStatus !== "ok"
 		|| reviewerToolsStatus !== "ok";
-	const hasAdvisory = architectModelStatus === "missing" || piSubagentsStatus === "missing";
+	const trustWarnings = auditWorkspaceTrustBoundary(cwd, homeDir, reviewerGitPath);
+	const hasAdvisory = architectModelStatus === "missing" || piSubagentsStatus === "missing" || trustWarnings.length > 0;
 
 	return {
 		agentDir,
@@ -319,6 +406,7 @@ function inspectParsedSettings(
 		piSubagentsStatus,
 		settingsDefaultModel: extractSettingsDefaultModel(parsed),
 		overrideModels: extractOverrideModels(overrides),
+		trustWarnings,
 		needsReviewerSetup,
 		hasAdvisory,
 		isReady: !needsReviewerSetup && !hasAdvisory,
@@ -340,6 +428,7 @@ export function inspectNativeSetup(options: NativeSetupInspectOptions = {}): Nat
 		settingsPath,
 		reviewerGitPath,
 		options.activeTools,
+		options.cwd,
 	);
 }
 
@@ -396,7 +485,8 @@ export function formatStartupNotice(report: NativeSetupReport): StartupSetupNoti
 	if (report.architectModelStatus === "missing") {
 		issues.push("optional architect.model not set (packaged architect falls back to subagents.defaultModel)");
 	}
-	const level: "info" | "warning" = report.needsReviewerSetup || report.piSubagentsStatus === "missing" ? "warning" : "info";
+	for (const tw of report.trustWarnings) issues.push(tw);
+	const level: "info" | "warning" = report.needsReviewerSetup || report.piSubagentsStatus === "missing" || report.trustWarnings.length > 0 ? "warning" : "info";
 	const action = report.needsReviewerSetup || report.architectModelStatus === "missing"
 		? "Run /tech-lead setup to configure."
 		: "Install pi-subagents to enable Native delegation.";
@@ -417,6 +507,9 @@ export function formatSetupCheckReport(report: NativeSetupReport): string {
 	];
 	if (report.structureErrors.length > 0) {
 		lines.push(`- structure errors: ${report.structureErrors.join("; ")}`);
+	}
+	if (report.trustWarnings.length > 0) {
+		lines.push(`- trust warnings: ${report.trustWarnings.join("; ")}`);
 	}
 	if (report.needsReviewerSetup) {
 		lines.push("Action needed: run `/tech-lead setup` (or `node scripts/setup-native.mjs`) to configure reviewer-git.ts and read-only reviewer.tools.");
@@ -440,6 +533,7 @@ function buildWarnings(report: NativeSetupReport): string[] {
 	if (report.architectModelStatus === "missing") {
 		warnings.push("subagents.agentOverrides.architect.model is unset; packaged architect will inherit subagents.defaultModel or Root's model.");
 	}
+	for (const tw of report.trustWarnings) warnings.push(tw);
 	return warnings;
 }
 

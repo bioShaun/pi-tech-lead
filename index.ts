@@ -31,7 +31,7 @@ export { HANDOFF_PREFERENCE, handoffMode, formatStatusLines } from "./handoff.ts
 
 export const OFF_MARKER = join(AGENT_DIR, "planner-only.off");
 export const MODE_PREFERENCE = join(AGENT_DIR, "planner-only.mode");
-export const NATIVE_PROMPT = "实现和跑测试优先交给子代理，自己负责拆分、检查 git diff 与测试结果。若你已掌握相关上下文，剩余修改与必要验证都明确、局部，且无需进一步调查、设计测试或独立复核，可直接完成修改与验证；新写脚本或改判定口径不算局部，否则继续委派。每次委派只交付一项可单独验收的成果，例如一个新模块或命令连同其测试；同一成果中共用一次验收或昂贵读取的步骤合并，互不依赖且可分别验收的成果分开委派。按审查意见修复时，需共同维护同一状态一致性或锁协议的修复优先合并；需等新事实或用户决定的项后派。改变并发行为、锁协议或持久化状态一致性的交付及其修复，检查 diff 与测试后先经独立 reviewer 审查，通过后再开展依赖这些改动的后续工作；自查与测试不能代替该审查。派 reviewer 前写明待审范围、依据、Non-Goals（有方案给原文路径）和判据：仅本次改动引入且违反需求、测试或明确不变量的可查证问题判不过，其余列备注由你取舍；工具取不到的 diff 或依据先导出给路径。复审只审修复项；实现审未过就修代码，不重审方案。拆分优先推进端到端用户可见的最小纵切，未接入主链路前不过度打磨叶子或外围加固。同一方案或实现连续 2 轮审查未过，或修复需计划外持久化、新协议或超出 Non-Goals 的加固时，停止自转交用户裁决；超出 Non-Goals 的建议可拒绝或后置。不能直做时按角色分流，不要一律先规划：找位置或补上下文派 scout（产出只作上下文，不扩大范围）；派 architect 前缺源码定位先派 scout 收集清单，避免让 architect 扫库；需要可被后续引用的方案契约（锁定公共接口、数据/权限或模块边界，或设计分叉会改这些及验证方式，或长任务/多轮交接需留下步骤与验收标准）才派 architect 写方案，此时首份方案不由你自写，方案只作上下文、不扩大范围，实施须另派 worker 并写明范围；其余实现派 worker，由 Root 在任务包写短 Approach，这是标配。跨模块指要重新划边界或写契约，非改动文件数大于 2。实现路径差异由 Root 决定，不必派 architect。不要因新任务、目标变化或既有方案卡住就自动进入规划。高风险方案（公共接口、数据/计费/权限、删除代码或测试）先经 reviewer 审方案再实施。worker 遇到验证连续失败两次、接口与预期不符、或计划未敲定的设计选择时，用纯文本交回 Root 并停止，不得自行改口径或直接交用户；由 Root 决定是否派 architect 修计划，仅在 Root 也判不了时交用户。长任务或用户在 worker 工作时再发言，向 Root 汇报相对计划的进度，由 Root 决定结案、继续或触发规划；进度不交 architect，也不因此自动规划。";
+export const NATIVE_PROMPT = "实现和跑测试优先交给子代理（用 subagent/subagent_workflow 派单步或并行任务，勿重复调 subagent_status 轮询），自己负责拆分、检查 git diff 与测试结果。若你已掌握上下文，剩余改动与验证明确局部，且无需调查、设计测试或独立复核，可直接修改验证；新写脚本或改判定口径不算局部，否则继续委派。每次委派只交付一项可单独验收的成果，如新模块连同测试；同成果共用昂贵读取或验收的步骤合并，互不依赖的成果分开委派。按审查意见修复时，共维同一状态一致性或锁协议的项优先合并；需等新事实或用户决定的项后派。改变并发、锁协议或持久化状态一致性的交付及修复，先经独立 reviewer 审查通过后再开展后续工作；自查与测试不能代替该审查。派 reviewer 前写明待审范围、依据、Non-Goals（有方案给原文路径）和判据：仅本次改动引入且违反需求、测试或明确不变量的可查证问题判不过，其余列备注由你取舍；工具取不到的 diff 先导出给路径。复审只审修复项；实现审未过就修代码，不重审方案。拆分优先推进端到端最小纵切，未接入主链路前不过度打磨叶子。同一方案或实现连续 2 轮审查未过，或修复需计划外持久化、新协议或超 Non-Goals 加固时，停止自转交用户裁决；超 Non-Goals 建议可拒或后置。按角色分流，勿一律先规划：找位置或补上下文派 scout（产出只作上下文，不扩范围）；派 architect 前缺源码定位先派 scout 收集清单，避免让 architect 扫库；需可引用方案契约（锁定公共接口、数据/权限或模块边界，或设计分叉会改这些及验证，或长任务需留步骤与验收标准）才派 architect 写方案，首份方案不由你自写，实施另派 worker 并写明范围；其余实现派 worker，由 Root 写短 Approach。跨模块指重划边界或写契约，非改动文件数大于 2。实现路径差异由 Root 决定。勿因新任务、目标变化或既有方案卡住自动规划。高风险方案（公共接口、数据/计费/权限、删代码或测试）先经 reviewer 审方案再实施。worker 遇验证连败两次、接口不符或未敲定设计选择时纯文本交回 Root 并停止，不得自改口径或直接交用户；由 Root 决定是否派 architect 修计划，仅 Root 判不了时交用户。长任务或用户在 worker 工作时再发言，向 Root 汇报相对计划的进度，由 Root 决定结案、继续或规划；进度不交 architect。";
 const STATUS_KEY = "planner-only";
 const GIT_TIMEOUT_MS = 30_000;
 export const MAX_COMMIT_MESSAGE_CHARS = 2_000;
@@ -546,13 +546,13 @@ async function handleSetupCommand(rawArgs: string, pi: ExtensionAPI, ctx: Extens
 	}
 	const activeTools = pi.getActiveTools();
 	if (parsed.kind === "check") {
-		const report = inspectNativeSetup({ agentDir: AGENT_DIR, activeTools });
+		const report = inspectNativeSetup({ agentDir: AGENT_DIR, activeTools, cwd: ctx.cwd });
 		ctx.ui.notify(formatSetupCheckReport(report), report.needsReviewerSetup || report.piSubagentsStatus === "missing" ? "warning" : "info");
 		return;
 	}
 
 	let architectModel = "architectModel" in parsed ? parsed.architectModel : undefined;
-	const report = inspectNativeSetup({ agentDir: AGENT_DIR, activeTools });
+	const report = inspectNativeSetup({ agentDir: AGENT_DIR, activeTools, cwd: ctx.cwd });
 	if (report.settingsStatus === "invalid") {
 		ctx.ui.notify(`tech-lead setup failed: ${report.settingsError ?? "invalid settings.json"}`, "warning");
 		return;
@@ -871,7 +871,7 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 		refreshStatusUI(ctx, modeOf(runtime));
 		if (!setupNoticeShown && modeOf(runtime) === "native" && ctx.hasUI && transfer === undefined) {
 			setupNoticeShown = true;
-			const report = inspectNativeSetup({ agentDir: AGENT_DIR, activeTools: pi.getActiveTools() });
+			const report = inspectNativeSetup({ agentDir: AGENT_DIR, activeTools: pi.getActiveTools(), cwd: ctx.cwd });
 			const notice = formatStartupNotice(report);
 			if (notice) {
 				try { ctx.ui.notify(notice.text, notice.level); } catch {}
@@ -894,7 +894,56 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 	pi.on("agent_settled", async () => { handoff.settled(); if (nativeContext) refreshNativeCost(nativeContext); });
 	pi.on("session_shutdown", async () => { handoff.deactivate(); cancelNativeRequest?.(); unsubscribeNativeComplete(); session.nativeChild = undefined; clearRoleWidget(nativeContext); nativeContext = undefined; session.nativeGeneration++; });
 
-	pi.on("before_agent_start", async (event) => {
+const ROUTING_HINTS: Record<string, string> = {
+	local: "[routing-hint: 分类器判断为局部单文件修改，若上下文充分可直接修改并验证。]",
+	scout_first: "[routing-hint: 分类器判断需先检索代码库，建议先派 scout 定位上下文。]",
+	architect: "[routing-hint: 分类器判断涉及跨模块边界或契约，缺定位先派 scout，再视需要派 architect。]",
+	worker_review: "[routing-hint: 分类器判断为多文件实现任务，建议拆包派 worker 实施并按需经 reviewer 审查。]",
+};
+
+async function classifyNativeRoutingHint(
+	event: { prompt?: unknown },
+	ctx: ExtensionContext,
+): Promise<string | undefined> {
+	const prompt = typeof event.prompt === "string" ? event.prompt.trim() : "";
+	if (!prompt) return undefined;
+	const registry = ctx.modelRegistry;
+	if (!registry || typeof registry.getAvailableOfType !== "function" || typeof registry.classify !== "function") {
+		return undefined;
+	}
+	try {
+		const classifiers = await registry.getAvailableOfType("classifier");
+		if (!Array.isArray(classifiers) || classifiers.length === 0) return undefined;
+		const res = await registry.classify(
+			classifiers[0],
+			{
+				state: { prompt: prompt.slice(0, 1000) },
+				questions: {
+					route: {
+						type: "choice",
+						instructions: "Classify the coding task into the best pi-tech-lead routing lane.",
+						criteria: {
+							local: "Single-file or trivial local edit with clear scope",
+							scout_first: "Requires codebase search or reading before deciding or editing",
+							architect: "Cross-module boundary, public interface, or multi-step contract needed",
+							worker_review: "Multi-file implementation suited for worker delegation and review",
+						},
+					},
+				},
+			},
+			{ signal: AbortSignal.timeout(1500) },
+		);
+		const ans = res?.answers?.route;
+		if (ans?.type === "choice" && ans.confidence >= 0.6) {
+			return ROUTING_HINTS[ans.choice];
+		}
+	} catch {
+		return undefined;
+	}
+	return undefined;
+}
+
+	pi.on("before_agent_start", async (event, ctx) => {
 		const mode = modeOf(runtime);
 		if (mode === "lite") {
 			const sel = event.systemPromptOptions?.selectedTools;
@@ -912,7 +961,10 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 			}
 		}
 		syncTools(runtime);
-		if (mode === "native") return { systemPrompt: `${event.systemPrompt}\n\n${NATIVE_PROMPT}` };
+		if (mode === "native") {
+			const hint = await classifyNativeRoutingHint(event as { prompt?: unknown }, ctx);
+			return { systemPrompt: hint ? `${event.systemPrompt}\n\n${NATIVE_PROMPT}\n${hint}` : `${event.systemPrompt}\n\n${NATIVE_PROMPT}` };
+		}
 		if (mode !== "lite") return;
 		return { systemPrompt: `${event.systemPrompt}\n\n${plannerPrompt(isStrict(), loadConfig().limits)}` };
 	});
