@@ -1,6 +1,6 @@
 # Native mode reference
 
-Native is the default mode. Child execution and lifecycle stay with `pi-subagents`; this extension adds a routing rule set, a packaged `architect`, an optional read-only `git_review` extension for `reviewer`, usage visibility, and handoff.
+Native is the default mode and the mode to maintain. Lite is frozen and will be removed in 1.0. Child execution and lifecycle stay with `pi-subagents`; this extension adds a routing rule set, a packaged `architect`, an optional read-only `git_review` extension for `reviewer`, usage visibility, and handoff.
 
 ## Routing rules
 
@@ -95,10 +95,12 @@ Child processes (`PI_SUBAGENT_CHILD=1`) never load this extension.
 
 ## Environment variables
 
+`PI_PLANNER_ONLY_MODE=lite` and legacy `PI_PLANNER_ONLY=1` still select Lite for a fresh session. Lite is frozen and will be removed in 1.0; it is not a mode to maintain or extend.
+
 | Variable | Effect |
 |---|---|
-| `PI_PLANNER_ONLY_MODE=off\|native\|lite` | Highest-priority mode selector for fresh sessions; an unknown non-empty value fails closed to `off` |
-| `PI_PLANNER_ONLY=1` / `0` | Legacy live Lite/off override when `PI_PLANNER_ONLY_MODE` is unset |
+| `PI_PLANNER_ONLY_MODE=off\|native\|lite` | Highest-priority mode selector for fresh sessions; an unknown non-empty value fails closed to `off`. `lite` is frozen and will be removed in 1.0. |
+| `PI_PLANNER_ONLY=1` / `0` | Legacy live Lite/off override when `PI_PLANNER_ONLY_MODE` is unset. `1` selects frozen Lite, which will be removed in 1.0. |
 | `PI_PLANNER_ONLY_HANDOFF=off\|confirm\|auto` | Overrides the persisted handoff mode |
 | `PI_PLANNER_ONLY_HANDOFF_AUTO_LIMIT` | Consecutive Root-initiated auto handoffs before pausing in the editor (default `3`) |
 | `PI_PLANNER_ONLY_CONTEXT_WARN_TOKENS` | Root context threshold for status heat and the delegation/handoff warning (default `150000`) |
@@ -115,10 +117,12 @@ The selected mode is stored in the session branch: `/reload` and `/resume` prese
 
 ## Command surface
 
+`/tech-lead lite` and `/tech-lead on` still select Lite. Lite is frozen and will be removed in 1.0.
+
 | Command | Effect |
 |---|---|
-| `/tech-lead native` / `lite` | Save the preference for the **next fresh session**; does not switch the active session |
-| `/tech-lead on` / `off` | Legacy immediate Lite/off switch; refused while a Lite child or cwd lock is active |
+| `/tech-lead native` / `lite` | Save the preference for the **next fresh session**; does not switch the active session. `lite` is frozen and will be removed in 1.0. |
+| `/tech-lead on` / `off` | Legacy immediate Lite/off switch; refused while a Lite child or cwd lock is active. `on` selects frozen Lite, which will be removed in 1.0. |
 | `/tech-lead status` | Effective mode, next fresh-session mode, saved preference, handoff mode and chain length, session totals, per-role shares |
 | `/tech-lead setup [--check \| --architect-model <provider/model>]` | Inspect, or back up and idempotently configure `reviewer` and `architect` |
 | `/tech-lead handoff [goal]` | Ask Root to write a brief and hand off (auto-submits even in `confirm` mode) |

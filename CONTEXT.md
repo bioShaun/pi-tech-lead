@@ -1,5 +1,7 @@
 # pi-tech-lead
 
+Lite is frozen and will be removed in 1.0. Maintain Native.
+
 In Lite, Root spends the expensive tokens on planning and review; children do the bulk of the work on cheaper models. Children run **in-process** through pi-subagents structured delegation, so a cancelled or crashed Root ends them too (shell commands a child already spawned may still orphan). No task ledger is persisted between delegations; mode selection is session metadata.
 
 Orchestration history (Lite → Native → planning split out of Root): `docs/orchestration-evolution.md`.
@@ -7,7 +9,7 @@ Orchestration history (Lite → Native → planning split out of Root): `docs/or
 ## Language
 
 **Mode**:
-One Root session's choice of Off, Native, or Lite delegation behavior.
+One Root session's choice of Off, Native, or Lite delegation behavior. Lite is frozen and will be removed in 1.0.
 
 **Off**:
 The extension contributes no delegation instructions or active execution tools.
@@ -16,7 +18,7 @@ The extension contributes no delegation instructions or active execution tools.
 The default mode for fresh sessions: the role-routed instruction, with delegation and child lifecycle owned by pi-subagents, observational usage accounting (including a Native-only `belowEditor` per-role token and cost share widget plus `/tech-lead status` breakdown from pi-subagents' cost RPC), and shared context warnings and Root handoff. Plan contracts go to the packaged `architect` agent; no Lite delegation or Git tools or strict control behavior.
 
 **Lite**:
-Maintenance-frozen (bugfix-only) legacy mode, selectable via `/tech-lead lite`, `PI_PLANNER_ONLY_MODE=lite`, or legacy `PI_PLANNER_ONLY=1`: the extension's guided delegation interface, change summaries, optional strict behavior, and acceptance by Root. The Root/child/role contract below applies here.
+Frozen legacy mode that will be removed in 1.0. Until then it remains selectable via `/tech-lead lite`, `PI_PLANNER_ONLY_MODE=lite`, or legacy `PI_PLANNER_ONLY=1`: the extension's guided delegation interface, change summaries, optional strict behavior, and acceptance by Root. The Root/child/role contract below applies here. Maintain Native; do not maintain or extend Lite.
 
 **Root**:
 The parent session. It plans, delegates, inspects the actual changes, and commits. It may do small tasks itself unless strict mode is on.

@@ -1,5 +1,9 @@
 ## Agent skills
 
+### Lite
+
+Lite is frozen and will be removed in 1.0. Maintain Native. The glossary entry is in `CONTEXT.md`.
+
 ### Issue tracker
 
 Issues are tracked as local markdown files under `.scratch/<feature>/` in this repo. See `docs/agents/issue-tracker.md`. The active queue is a feature directory directly under `.scratch/`. `.scratch/archive/` is the historical pre-lite campaign and is not a work queue.
@@ -18,7 +22,7 @@ Single-context: root `CONTEXT.md` + `docs/adr/`. See `docs/agents/domain.md`.
 
 ### Native Codex delegation
 
-Pi hosts use the lite contract in `CONTEXT.md`. In Codex, follow the gitignored machine-local `.codex/codex-subagent-config-astra-planner.md` when it is present.
+Pi hosts follow the domain contract in `CONTEXT.md`. In Codex, follow the gitignored machine-local `.codex/codex-subagent-config-astra-planner.md` when it is present.
 
 ### Testing
 
