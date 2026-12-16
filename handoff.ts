@@ -167,6 +167,15 @@ function nativeStatusActivity(raw: unknown, requestId: string): NativeActivity {
 	return fleet.totalActive > 0 || running ? "busy" : "idle";
 }
 
+export function validateHandoffBriefStructure(brief: string): { valid: boolean; missing: string[] } {
+	const missing: string[] = [];
+	if (!(/\b(goal|objective|target)\b|目标/i.test(brief))) missing.push("goal");
+	if (!(/\b(authoriz\w*|constraints?|scope|decisions?|sources?)\b|授权|约束|范围|决策/i.test(brief))) missing.push("authorization/constraints");
+	if (!(/\b(done|completed|open|remaining|pending)\b|已完成|未决|剩余|待办/i.test(brief))) missing.push("done/open-items");
+	if (!(/\b(next\s*step|next\s*action)\b|(?:^|\n)\s*next\s*:|下一步/im.test(brief))) missing.push("next-step");
+	return { valid: missing.length === 0, missing };
+}
+
 export class RootHandoff {
 	readonly #runtime: HandoffRuntime;
 	#pending: PendingHandoff | undefined;
@@ -315,11 +324,13 @@ export class RootHandoff {
 		if (pending.sourceMode === "native") return this.#scheduleNative(pending, ctx, replacing);
 		this.#requested = false;
 		this.#pending = pending;
-		return this.#scheduled(replacing);
+		return this.#scheduled(replacing, params.brief);
 	}
 
-	#scheduled(replacing: boolean) {
-		return result(`Handoff scheduled${replacing ? "; it replaces the earlier brief kept after a failed delivery." : ": a new session will start with this brief after this turn ends."} Stop working now; end your turn with a one-line note to the user.`, true);
+	#scheduled(replacing: boolean, brief: string) {
+		const structure = validateHandoffBriefStructure(brief);
+		const note = structure.valid ? "" : ` Note: brief omits explicit markers for ${structure.missing.join(", ")}; ensure the next Root session can recover them.`;
+		return result(`Handoff scheduled${replacing ? "; it replaces the earlier brief kept after a failed delivery." : ": a new session will start with this brief after this turn ends."} Stop working now; end your turn with a one-line note to the user.${note}`, true);
 	}
 
 	async #scheduleNative(pending: PendingHandoff, ctx: ExtensionContext, replacing: boolean) {
@@ -340,7 +351,7 @@ export class RootHandoff {
 			this.#requested = requested;
 			return result(activity === "busy" ? "Handoff refused: Native activity is busy; subagents are still running; the brief was not kept. Wait for them to finish, then call handoff again with the full brief." : `Handoff refused: Native subagent status could not be confirmed: ${activity}; the brief was not kept. Call handoff again later with the full brief, or tell the user.`, false);
 		}
-		return this.#scheduled(replacing);
+		return this.#scheduled(replacing, pending.brief);
 	}
 
 	/** Read-only check of Native subagent activity for advisory warnings and handoff guards. */

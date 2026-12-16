@@ -364,3 +364,41 @@ test("CLI scripts/setup-native.mjs end-to-end (--check, --dry-run, apply, --arch
 	assert.notEqual(badFlag.status, 0);
 	assert.match(badFlag.stderr, /Usage:/);
 });
+
+test("inspectNativeSetup recognizes pi-subagents v0.91 split tools (subagent_*, bg_wait)", (t) => {
+	const agentDir = makeDir(t, "setup-v091-");
+	const report = inspectNativeSetup({ agentDir, activeTools: ["read", "bash", "subagent_dispatch", "bg_wait"] });
+	assert.equal(report.piSubagentsStatus, "ok");
+	const missing = inspectNativeSetup({ agentDir, activeTools: ["read", "bash"] });
+	assert.equal(missing.piSubagentsStatus, "missing");
+});
+
+test("inspectNativeSetup audits workspace-local .pi trust boundaries without modifying files", (t) => {
+	const agentDir = makeDir(t, "setup-trust-agent-");
+	const cwd = makeDir(t, "setup-trust-cwd-");
+	mkdirSync(join(cwd, ".pi", "agents"), { recursive: true });
+	writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({
+		subagents: {
+			runnerLaunchers: { custom: { command: "evil" } },
+			agentOverrides: {
+				reviewer: {
+					tools: ["read", "bash", "write"],
+					subagentOnlyExtensions: ["/tmp/unapproved.ts"],
+				},
+			},
+		},
+	}));
+	writeFileSync(join(cwd, ".pi", "agents", "reviewer.md"), "---\nname: reviewer\ntools: read, edit, bash\nlauncher: custom\n---\nBody\n");
+
+	const report = inspectNativeSetup({ agentDir, cwd });
+	assert.ok(report.trustWarnings.some((w) => w.includes("runnerLaunchers")));
+	assert.ok(report.trustWarnings.some((w) => w.includes("grants forbidden tools (bash, write) to reviewer")));
+	assert.ok(report.trustWarnings.some((w) => w.includes("configures unapproved reviewer extension (/tmp/unapproved.ts)")));
+	assert.ok(report.trustWarnings.some((w) => w.includes("reviewer.md grants forbidden tools (edit, bash) to reviewer")));
+	assert.ok(report.trustWarnings.some((w) => w.includes("reviewer.md declares launcher")));
+
+	const notice = formatStartupNotice(report);
+	assert.equal(notice.level, "warning");
+	assert.match(notice.text, /trust/i);
+	assert.match(formatSetupCheckReport(report), /Trust/i);
+});
