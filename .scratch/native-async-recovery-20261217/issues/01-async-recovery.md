@@ -96,3 +96,4 @@ interface NativeAsyncEvent {
 ## Comments
 
 - 2026-12-17：登记提案与当日评估。未改产品代码、测试、README、CHANGELOG。登记不是实施授权。当前不实施自动恢复。
+- 2026-12-19：后续修订另记在 [02](02-async-recovery-upgrade.md)。本票正文未改。登记不是实施授权。
