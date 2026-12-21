@@ -14,7 +14,7 @@ https://raw.githubusercontent.com/bioShaun/pi-tech-lead/main/docs/install.md
 
 - **Pi host**: `1.7.0`
 - **Node.js**: `>=22.19.0`
-- **Upstream package**: `pi-subagents >=0.70 <1`
+- **Upstream package**: `pi-subagents >=0.91 <1`
 
 ---
 

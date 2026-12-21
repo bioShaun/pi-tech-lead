@@ -15,7 +15,7 @@ pi install https://github.com/bioShaun/pi-tech-lead
 
 Restart Pi or run `/reload`, then run `/tech-lead setup`. It backs up `~/.pi/agent/settings.json` and idempotently registers `reviewer-git.ts` and a read-only tool list for `reviewer`, plus an optional `architect` model. Run `/reload` again.
 
-Requires Pi **1.7.0**, Node **>=22.19.0**, and `pi-subagents >=0.70 <1`.
+Requires Pi **1.7.0**, Node **>=22.19.0**, and `pi-subagents >=0.91 <1`.
 
 Rather have an agent do it? Paste this into Pi or any coding agent:
 

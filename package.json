@@ -47,7 +47,7 @@
     "agents": ["./agents"]
   },
   "pi-tech-lead": {
-    "piSubagents": ">=0.70 <1",
+    "piSubagents": ">=0.91 <1",
     "piHost": "1.7.0"
   },
   "scripts": {

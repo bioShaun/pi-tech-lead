@@ -15,7 +15,7 @@ pi install https://github.com/bioShaun/pi-tech-lead
 
 重启 Pi 或执行 `/reload`，然后运行 `/tech-lead setup`。它会先备份 `~/.pi/agent/settings.json`，再幂等地补齐 `reviewer-git.ts`、`reviewer` 的只读工具列表，以及可选的 `architect` 模型。最后再 `/reload` 一次。
 
-需要 Pi **1.7.0**、Node **>=22.19.0**、`pi-subagents >=0.70 <1`。
+需要 Pi **1.7.0**、Node **>=22.19.0**、`pi-subagents >=0.91 <1`。
 
 想让 AI Agent 帮你装？把这一行发给 Pi 或其他 coding agent：
 
