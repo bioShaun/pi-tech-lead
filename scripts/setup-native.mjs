@@ -59,7 +59,7 @@ export function runSetupCli(argv = process.argv.slice(2)) {
 	}
 	const agentDir = args.agentDir ?? resolveAgentDir();
 	if (args.check) {
-		const report = inspectNativeSetup({ agentDir });
+		const report = inspectNativeSetup({ agentDir, cwd: process.cwd() });
 		console.log(formatSetupCheckReport(report));
 		return report.needsReviewerSetup ? 1 : 0;
 	}
@@ -68,6 +68,7 @@ export function runSetupCli(argv = process.argv.slice(2)) {
 		agentDir,
 		architectModel: args.architectModel,
 		dryRun: args.dryRun,
+		cwd: process.cwd(),
 	});
 	if (!result.ok) {
 		console.error(`Error: ${result.error ?? "setup failed"}`);

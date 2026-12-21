@@ -2,6 +2,10 @@
 
 ## 0.9.0-lite.0 - unreleased
 
+- 2026-12-21 `scripts/setup-native.mjs --check` inspects the process working directory, so a read-only check reports the same workspace `.pi` trust warnings as apply. The isolated release fixture now installs pi-subagents 0.91.0 with the existing Pi 1.7.0 host packages.
+
+- 2026-12-21 Supported pi-subagents range raised to `>=0.91 <1`. `NATIVE_PROMPT` still names `subagent`, `subagent_workflow`, and `subagent_status`. `/tech-lead setup` and `scripts/setup-native.mjs` keep workspace `.pi` trust warnings on the apply result, including the already-configured, changed, and dry-run replies.
+
 - 2026-12-16 Docs: Lite is frozen and will be removed in 1.0. `AGENTS.md`, `CONTEXT.md`, and `docs/native-mode.md` say so for agents. No runtime change.
 
 - 2026-12-07 Lite retired from the user-facing docs: both READMEs no longer introduce Lite or frame the extension as `native` vs `lite` modes (the mode table is replaced by a short "How Root decides" section, the mode-switch commands and the Lite rows/links are gone, and `PI_PLANNER_ONLY_MODE` is documented only as `off`). `docs/lite-mode.md` is removed and the diagram titles no longer say "Native mode". Lite itself still runs, so the history stays in this changelog, `docs/pi-planner-only-subtraction-plan.md`, `docs/orchestration-evolution.md`, and tag `legacy-full-audit`; the code removal is planned for a later iteration. `index.test.mjs` now guards the same two decision-rule phrases in the README section that states them, with fault injection.

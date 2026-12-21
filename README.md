@@ -15,7 +15,7 @@ pi install https://github.com/bioShaun/pi-tech-lead
 
 Restart Pi or run `/reload`, then run `/tech-lead setup`. It backs up `~/.pi/agent/settings.json` and idempotently registers `reviewer-git.ts` and a read-only tool list for `reviewer`, plus an optional `architect` model. Run `/reload` again.
 
-Requires Pi **1.7.0**, Node **>=22.19.0**, and `pi-subagents >=0.70 <1`.
+Requires Pi **1.7.0**, Node **>=22.19.0**, and `pi-subagents >=0.91 <1`.
 
 Rather have an agent do it? Paste this into Pi or any coding agent:
 
@@ -144,4 +144,4 @@ TMPDIR=/path/outside/repo npm test
 
 `contract.test.mjs` checks event names, agent resolution, artifact paths, the request shape, and cost-RPC accounting through the installed `pi-subagents`' public exports (`PI_SUBAGENTS_DIR` overrides the location); it skips when `pi-subagents` is absent.
 
-`TMPDIR=/path/outside/repo npm run test:release:isolated` installs the locked registry fixture (`pi-subagents` `0.90.0`, `pi-ai` `1.7.0`, `pi-coding-agent` `1.7.0`) in a fresh temporary directory, checks its export surface, runs `test:release`, and removes the directory afterwards.
+`TMPDIR=/path/outside/repo npm run test:release:isolated` installs the locked registry fixture (`pi-subagents` `0.91.0`, `pi-ai` `1.7.0`, `pi-coding-agent` `1.7.0`) in a fresh temporary directory, checks its export surface, runs `test:release`, and removes the directory afterwards.

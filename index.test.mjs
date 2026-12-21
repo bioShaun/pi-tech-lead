@@ -321,7 +321,7 @@ try {
 	rmSync(HANDOFF_PREFERENCE, { force: true, recursive: true });
 
 	// Prompt: appended when enabled, short, strict variant differs.
-	const expectedNativePrompt = "实现和跑测试优先交给子代理，自己负责拆分、检查 git diff 与测试结果。若你已掌握相关上下文，剩余修改与必要验证都明确、局部，且无需进一步调查、设计测试或独立复核，可直接完成修改与验证；新写脚本或改判定口径不算局部，否则继续委派。每次委派只交付一项可单独验收的成果，例如一个新模块或命令连同其测试；同一成果中共用一次验收或昂贵读取的步骤合并，互不依赖且可分别验收的成果分开委派。按审查意见修复时，需共同维护同一状态一致性或锁协议的修复优先合并；需等新事实或用户决定的项后派。改变并发行为、锁协议或持久化状态一致性的交付及其修复，检查 diff 与测试后先经独立 reviewer 审查，通过后再开展依赖这些改动的后续工作；自查与测试不能代替该审查。派 reviewer 前写明待审范围、依据、Non-Goals（有方案给原文路径）和判据：仅本次改动引入且违反需求、测试或明确不变量的可查证问题判不过，其余列备注由你取舍；工具取不到的 diff 或依据先导出给路径。复审只审修复项；实现审未过就修代码，不重审方案。拆分优先推进端到端用户可见的最小纵切，未接入主链路前不过度打磨叶子或外围加固。同一方案或实现连续 2 轮审查未过，或修复需计划外持久化、新协议或超出 Non-Goals 的加固时，停止自转交用户裁决；超出 Non-Goals 的建议可拒绝或后置。不能直做时按角色分流，不要一律先规划：找位置或补上下文派 scout（产出只作上下文，不扩大范围）；派 architect 前缺源码定位先派 scout 收集清单，避免让 architect 扫库；需要可被后续引用的方案契约（锁定公共接口、数据/权限或模块边界，或设计分叉会改这些及验证方式，或长任务/多轮交接需留下步骤与验收标准）才派 architect 写方案，此时首份方案不由你自写，方案只作上下文、不扩大范围，实施须另派 worker 并写明范围；其余实现派 worker，由 Root 在任务包写短 Approach，这是标配。跨模块指要重新划边界或写契约，非改动文件数大于 2。实现路径差异由 Root 决定，不必派 architect。不要因新任务、目标变化或既有方案卡住就自动进入规划。高风险方案（公共接口、数据/计费/权限、删除代码或测试）先经 reviewer 审方案再实施。worker 遇到验证连续失败两次、接口与预期不符、或计划未敲定的设计选择时，用纯文本交回 Root 并停止，不得自行改口径或直接交用户；由 Root 决定是否派 architect 修计划，仅在 Root 也判不了时交用户。长任务或用户在 worker 工作时再发言，向 Root 汇报相对计划的进度，由 Root 决定结案、继续或触发规划；进度不交 architect，也不因此自动规划。";
+	const expectedNativePrompt = "实现和跑测试优先交给子代理（用 subagent/subagent_workflow 派单步或并行任务，勿重复调 subagent_status 轮询），自己负责拆分、检查 git diff 与测试结果。若你已掌握上下文，剩余改动与验证明确局部，且无需调查、设计测试或独立复核，可直接修改验证；新写脚本或改判定口径不算局部，否则继续委派。每次委派只交付一项可单独验收的成果，如新模块连同测试；同成果共用昂贵读取或验收的步骤合并，互不依赖的成果分开委派。按审查意见修复时，共维同一状态一致性或锁协议的项优先合并；需等新事实或用户决定的项后派。改变并发、锁协议或持久化状态一致性的交付及修复，先经独立 reviewer 审查通过后再开展后续工作；自查与测试不能代替该审查。派 reviewer 前写明待审范围、依据、Non-Goals（有方案给原文路径）和判据：仅本次改动引入且违反需求、测试或明确不变量的可查证问题判不过，其余列备注由你取舍；工具取不到的 diff 先导出给路径。复审只审修复项；实现审未过就修代码，不重审方案。拆分优先推进端到端最小纵切，未接入主链路前不过度打磨叶子。同一方案或实现连续 2 轮审查未过，或修复需计划外持久化、新协议或超 Non-Goals 加固时，停止自转交用户裁决；超 Non-Goals 建议可拒或后置。按角色分流，勿一律先规划：找位置或补上下文派 scout（产出只作上下文，不扩范围）；派 architect 前缺源码定位先派 scout 收集清单，避免让 architect 扫库；需可引用方案契约（锁定公共接口、数据/权限或模块边界，或设计分叉会改这些及验证，或长任务需留步骤与验收标准）才派 architect 写方案，首份方案不由你自写，实施另派 worker 并写明范围；其余实现派 worker，由 Root 写短 Approach。跨模块指重划边界或写契约，非改动文件数大于 2。实现路径差异由 Root 决定。勿因新任务、目标变化或既有方案卡住自动规划。高风险方案（公共接口、数据/计费/权限、删代码或测试）先经 reviewer 审方案再实施。worker 遇验证连败两次、接口不符或未敲定设计选择时纯文本交回 Root 并停止，不得自改口径或直接交用户；由 Root 决定是否派 architect 修计划，仅 Root 判不了时交用户。长任务或用户在 worker 工作时再发言，向 Root 汇报相对计划的进度，由 Root 决定结案、继续或规划；进度不交 architect。";
 	await h.handlers.get("session_start")({}, h.ctx);
 	assert.deepEqual(h.active(), ["read", "bash", "edit", "write", "delegate", "git_audit", "git_commit", "handoff"]);
 	const injected = await h.handlers.get("before_agent_start")({ systemPrompt: "BASE" }, h.ctx);
@@ -1985,4 +1985,39 @@ test("FI-8c: a late confirm model restore failure does not replace a fresh Root 
 	await check.commands.get("tech-lead").handler("handoff", check.replacementCtx);
 	assert.ok(check.replaced.editor.at(-1)?.includes(freshBrief), "the editor must contain the fresh brief");
 	assert.ok(!check.replaced.editor.at(-1).includes(confirmBrief), "the late failure must not restore the old brief");
+});
+
+test("native mode before_agent_start appends optional classifier routing hint and falls back safely", async () => {
+	const h = fakePi(["read", "bash", "subagent_dispatch"]);
+	await h.commands.get("tech-lead").handler("native", h.ctx);
+	await h.handlers.get("session_start")({ reason: "startup" }, h.ctx);
+
+	// 1. No classifier available -> unchanged NATIVE_PROMPT
+	h.ctx.modelRegistry = { getAvailableOfType: () => [] };
+	const noCls = await h.handlers.get("before_agent_start")({ systemPrompt: "BASE", prompt: "fix bug" }, h.ctx);
+	assert.equal(noCls.systemPrompt, `BASE\n\n${NATIVE_PROMPT}`);
+
+	// 2. Classifier returns high-confidence choice -> routing hint appended
+	let capturedContext;
+	h.ctx.modelRegistry = {
+		getAvailableOfType: (type) => (type === "classifier" ? [{ provider: "p", id: "cls" }] : []),
+		classify: async (_model, context) => {
+			capturedContext = context;
+			return { answers: { route: { type: "choice", choice: "scout_first", confidence: 0.88, probabilities: { scout_first: 0.88 } } } };
+		},
+	};
+	const withHint = await h.handlers.get("before_agent_start")({ systemPrompt: "BASE", prompt: "where is auth handled?" }, h.ctx);
+	assert.equal(capturedContext.state.prompt, "where is auth handled?");
+	assert.ok(withHint.systemPrompt.startsWith(`BASE\n\n${NATIVE_PROMPT}\n[routing-hint:`));
+	assert.match(withHint.systemPrompt, /scout/);
+
+	// 3. Low confidence -> no hint
+	h.ctx.modelRegistry.classify = async () => ({ answers: { route: { type: "choice", choice: "local", confidence: 0.4, probabilities: { local: 0.4 } } } });
+	const lowConf = await h.handlers.get("before_agent_start")({ systemPrompt: "BASE", prompt: "typo" }, h.ctx);
+	assert.equal(lowConf.systemPrompt, `BASE\n\n${NATIVE_PROMPT}`);
+
+	// 4. Classifier throws -> safe fallback
+	h.ctx.modelRegistry.classify = async () => { throw new Error("classifier unavailable"); };
+	const failed = await h.handlers.get("before_agent_start")({ systemPrompt: "BASE", prompt: "anything" }, h.ctx);
+	assert.equal(failed.systemPrompt, `BASE\n\n${NATIVE_PROMPT}`);
 });

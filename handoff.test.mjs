@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { HANDOFF_CHAIN_ENTRY, MODE_ENTRY, RootHandoff } from "./handoff.ts";
+import { HANDOFF_CHAIN_ENTRY, MODE_ENTRY, RootHandoff, validateHandoffBriefStructure } from "./handoff.ts";
 import { noGit } from "./test-helpers.mjs";
 
 const savedMode = process.env.PI_PLANNER_ONLY_HANDOFF;
@@ -320,6 +320,23 @@ try {
 		assert.ok(h.sent[0].indexOf("Plugin-generated notices") < h.sent[0].indexOf("## Brief"));
 		assert.ok(!h.sent[0].includes(progressHeading));
 		assert.doesNotMatch(h.sent[0], /undefined/);
+	}
+
+	// validateHandoffBriefStructure checks key handoff sections and schedule appends a non-blocking advisory when missing.
+	{
+		const full = "Goal: finish parser.\nConstraints: keep API stable.\nDone: lexer.\nRemaining: tests.\nNext: run npm test.";
+		assert.deepEqual(validateHandoffBriefStructure(full), { valid: true, missing: [] });
+
+		const partial = "Just a short summary without section markers, padded to pass length. ".repeat(3);
+		const check = validateHandoffBriefStructure(partial);
+		assert.equal(check.valid, false);
+		assert.deepEqual(check.missing, ["goal", "authorization/constraints", "done/open-items", "next-step"]);
+
+		const h = harness();
+		h.activity.rootContext = 200000;
+		const res = h.current.schedule({ brief: partial }, h.ctx);
+		assert.equal(res.details.ok, true);
+		assert.match(res.content[0].text, /Note: brief omits explicit markers for/);
 	}
 
 	console.log("handoff.test: ok");

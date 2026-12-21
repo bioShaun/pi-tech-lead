@@ -364,3 +364,92 @@ test("CLI scripts/setup-native.mjs end-to-end (--check, --dry-run, apply, --arch
 	assert.notEqual(badFlag.status, 0);
 	assert.match(badFlag.stderr, /Usage:/);
 });
+
+test("inspectNativeSetup recognizes pi-subagents v0.91 split tools (subagent_*, bg_wait)", (t) => {
+	const agentDir = makeDir(t, "setup-v091-");
+	const report = inspectNativeSetup({ agentDir, activeTools: ["read", "bash", "subagent_dispatch", "bg_wait"] });
+	assert.equal(report.piSubagentsStatus, "ok");
+	const missing = inspectNativeSetup({ agentDir, activeTools: ["read", "bash"] });
+	assert.equal(missing.piSubagentsStatus, "missing");
+});
+
+test("inspectNativeSetup audits workspace-local .pi trust boundaries without modifying files", (t) => {
+	const agentDir = makeDir(t, "setup-trust-agent-");
+	const cwd = makeDir(t, "setup-trust-cwd-");
+	mkdirSync(join(cwd, ".pi", "agents"), { recursive: true });
+	writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({
+		subagents: {
+			runnerLaunchers: { custom: { command: "evil" } },
+			agentOverrides: {
+				reviewer: {
+					tools: ["read", "bash", "write"],
+					subagentOnlyExtensions: ["/tmp/unapproved.ts"],
+				},
+			},
+		},
+	}));
+	writeFileSync(join(cwd, ".pi", "agents", "reviewer.md"), "---\nname: reviewer\ntools: read, edit, bash\nlauncher: custom\n---\nBody\n");
+
+	const report = inspectNativeSetup({ agentDir, cwd });
+	assert.ok(report.trustWarnings.some((w) => w.includes("runnerLaunchers")));
+	assert.ok(report.trustWarnings.some((w) => w.includes("grants forbidden tools (bash, write) to reviewer")));
+	assert.ok(report.trustWarnings.some((w) => w.includes("configures unapproved reviewer extension (/tmp/unapproved.ts)")));
+	assert.ok(report.trustWarnings.some((w) => w.includes("reviewer.md grants forbidden tools (edit, bash) to reviewer")));
+	assert.ok(report.trustWarnings.some((w) => w.includes("reviewer.md declares launcher")));
+
+	const notice = formatStartupNotice(report);
+	assert.equal(notice.level, "warning");
+	assert.match(notice.text, /trust/i);
+	assert.match(formatSetupCheckReport(report), /Trust/i);
+});
+
+test("applyNativeSetup keeps workspace trust warnings that inspection reports", (t) => {
+	const cwd = makeDir(t, "setup-apply-trust-cwd-");
+	mkdirSync(join(cwd, ".pi"), { recursive: true });
+	writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({
+		subagents: { runnerLaunchers: { custom: { command: "evil" } } },
+	}));
+
+	const assertKept = (agentDir, result, label) => {
+		const inspected = inspectNativeSetup({ agentDir, cwd });
+		assert.ok(inspected.trustWarnings.length > 0, `${label}: inspection should report the workspace trust warning`);
+		assert.ok(inspected.trustWarnings.some((w) => w.includes("runnerLaunchers")));
+		assert.equal(result.ok, true, label);
+		assert.ok(result.report, `${label}: apply result should include a report`);
+		for (const warning of inspected.trustWarnings) {
+			assert.ok(result.report.trustWarnings.includes(warning), `${label} report omitted trust warning: ${warning}`);
+			assert.ok(result.warnings.includes(warning), `${label} warnings omitted trust warning: ${warning}`);
+		}
+	};
+
+	const changedDir = makeDir(t, "setup-apply-trust-changed-");
+	const changed = applyNativeSetup({ agentDir: changedDir, cwd });
+	assert.equal(changed.changed, true);
+	assertKept(changedDir, changed, "changed result");
+
+	const again = applyNativeSetup({ agentDir: changedDir, cwd });
+	assert.equal(again.changed, false);
+	assertKept(changedDir, again, "already-configured result");
+
+	const dryDir = makeDir(t, "setup-apply-trust-dry-");
+	const dry = applyNativeSetup({ agentDir: dryDir, cwd, dryRun: true });
+	assert.equal(dry.changed, true);
+	assert.equal(existsSync(join(dryDir, "settings.json")), false);
+	assertKept(dryDir, dry, "dry-run result");
+});
+
+test("CLI --check reports workspace trust warnings for the process working directory", (t) => {
+	const agentDir = makeDir(t, "setup-cli-check-agent-");
+	const cwd = makeDir(t, "setup-cli-check-cwd-");
+	mkdirSync(join(cwd, ".pi"), { recursive: true });
+	const projectSettings = join(cwd, ".pi", "settings.json");
+	writeFileSync(projectSettings, JSON.stringify({
+		subagents: { runnerLaunchers: { custom: { command: "evil" } } },
+	}));
+	const before = readFileSync(projectSettings, "utf8");
+	const check = spawnSync(process.execPath, [cliPath, "--check", "--agent-dir", agentDir], { cwd, encoding: "utf8" });
+	assert.match(check.stdout, /runnerLaunchers/);
+	assert.match(check.stdout, /trust warnings/i);
+	assert.equal(readFileSync(projectSettings, "utf8"), before);
+	assert.equal(existsSync(join(agentDir, "settings.json")), false);
+});
