@@ -437,3 +437,19 @@ test("applyNativeSetup keeps workspace trust warnings that inspection reports", 
 	assert.equal(existsSync(join(dryDir, "settings.json")), false);
 	assertKept(dryDir, dry, "dry-run result");
 });
+
+test("CLI --check reports workspace trust warnings for the process working directory", (t) => {
+	const agentDir = makeDir(t, "setup-cli-check-agent-");
+	const cwd = makeDir(t, "setup-cli-check-cwd-");
+	mkdirSync(join(cwd, ".pi"), { recursive: true });
+	const projectSettings = join(cwd, ".pi", "settings.json");
+	writeFileSync(projectSettings, JSON.stringify({
+		subagents: { runnerLaunchers: { custom: { command: "evil" } } },
+	}));
+	const before = readFileSync(projectSettings, "utf8");
+	const check = spawnSync(process.execPath, [cliPath, "--check", "--agent-dir", agentDir], { cwd, encoding: "utf8" });
+	assert.match(check.stdout, /runnerLaunchers/);
+	assert.match(check.stdout, /trust warnings/i);
+	assert.equal(readFileSync(projectSettings, "utf8"), before);
+	assert.equal(existsSync(join(agentDir, "settings.json")), false);
+});

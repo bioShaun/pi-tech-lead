@@ -59,7 +59,7 @@ export function runSetupCli(argv = process.argv.slice(2)) {
 	}
 	const agentDir = args.agentDir ?? resolveAgentDir();
 	if (args.check) {
-		const report = inspectNativeSetup({ agentDir });
+		const report = inspectNativeSetup({ agentDir, cwd: process.cwd() });
 		console.log(formatSetupCheckReport(report));
 		return report.needsReviewerSetup ? 1 : 0;
 	}
