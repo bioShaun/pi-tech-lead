@@ -144,4 +144,4 @@ TMPDIR=/path/outside/repo npm test
 
 `contract.test.mjs` checks event names, agent resolution, artifact paths, the request shape, and cost-RPC accounting through the installed `pi-subagents`' public exports (`PI_SUBAGENTS_DIR` overrides the location); it skips when `pi-subagents` is absent.
 
-`TMPDIR=/path/outside/repo npm run test:release:isolated` installs the locked registry fixture (`pi-subagents` `0.90.0`, `pi-ai` `1.7.0`, `pi-coding-agent` `1.7.0`) in a fresh temporary directory, checks its export surface, runs `test:release`, and removes the directory afterwards.
+`TMPDIR=/path/outside/repo npm run test:release:isolated` installs the locked registry fixture (`pi-subagents` `0.91.0`, `pi-ai` `1.7.0`, `pi-coding-agent` `1.7.0`) in a fresh temporary directory, checks its export surface, runs `test:release`, and removes the directory afterwards.

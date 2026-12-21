@@ -144,4 +144,4 @@ TMPDIR=/仓库外的目录 npm test
 
 `contract.test.mjs` 通过已安装 `pi-subagents` 的公开导出核对事件名、agent 解析、artifact 路径、请求结构和 cost RPC 记账（可用 `PI_SUBAGENTS_DIR` 覆盖位置）；未安装 `pi-subagents` 时跳过。
 
-`TMPDIR=/仓库外的目录 npm run test:release:isolated` 会在全新临时目录中安装锁定的 registry fixture（`pi-subagents` `0.90.0`、`pi-ai` `1.7.0`、`pi-coding-agent` `1.7.0`），校验导出面，运行 `test:release`，并在结束后清理临时目录。
+`TMPDIR=/仓库外的目录 npm run test:release:isolated` 会在全新临时目录中安装锁定的 registry fixture（`pi-subagents` `0.91.0`、`pi-ai` `1.7.0`、`pi-coding-agent` `1.7.0`），校验导出面，运行 `test:release`，并在结束后清理临时目录。
