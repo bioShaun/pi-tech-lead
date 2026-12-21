@@ -581,6 +581,7 @@ export function applyNativeSetup(options: NativeSetupApplyOptions = {}): NativeS
 		settingsPath,
 		reviewerGitPath,
 		options.activeTools,
+		options.cwd,
 	);
 
 	if (beforeReport.settingsStatus === "invalid") {
@@ -694,6 +695,7 @@ export function applyNativeSetup(options: NativeSetupApplyOptions = {}): NativeS
 			settingsPath,
 			reviewerGitPath,
 			options.activeTools,
+			options.cwd,
 		);
 		return {
 			ok: true,
@@ -733,6 +735,7 @@ export function applyNativeSetup(options: NativeSetupApplyOptions = {}): NativeS
 		homeDir,
 		reviewerGitPath,
 		activeTools: options.activeTools,
+		cwd: options.cwd,
 	});
 	return {
 		ok: true,

@@ -402,3 +402,38 @@ test("inspectNativeSetup audits workspace-local .pi trust boundaries without mod
 	assert.match(notice.text, /trust/i);
 	assert.match(formatSetupCheckReport(report), /Trust/i);
 });
+
+test("applyNativeSetup keeps workspace trust warnings that inspection reports", (t) => {
+	const cwd = makeDir(t, "setup-apply-trust-cwd-");
+	mkdirSync(join(cwd, ".pi"), { recursive: true });
+	writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({
+		subagents: { runnerLaunchers: { custom: { command: "evil" } } },
+	}));
+
+	const assertKept = (agentDir, result, label) => {
+		const inspected = inspectNativeSetup({ agentDir, cwd });
+		assert.ok(inspected.trustWarnings.length > 0, `${label}: inspection should report the workspace trust warning`);
+		assert.ok(inspected.trustWarnings.some((w) => w.includes("runnerLaunchers")));
+		assert.equal(result.ok, true, label);
+		assert.ok(result.report, `${label}: apply result should include a report`);
+		for (const warning of inspected.trustWarnings) {
+			assert.ok(result.report.trustWarnings.includes(warning), `${label} report omitted trust warning: ${warning}`);
+			assert.ok(result.warnings.includes(warning), `${label} warnings omitted trust warning: ${warning}`);
+		}
+	};
+
+	const changedDir = makeDir(t, "setup-apply-trust-changed-");
+	const changed = applyNativeSetup({ agentDir: changedDir, cwd });
+	assert.equal(changed.changed, true);
+	assertKept(changedDir, changed, "changed result");
+
+	const again = applyNativeSetup({ agentDir: changedDir, cwd });
+	assert.equal(again.changed, false);
+	assertKept(changedDir, again, "already-configured result");
+
+	const dryDir = makeDir(t, "setup-apply-trust-dry-");
+	const dry = applyNativeSetup({ agentDir: dryDir, cwd, dryRun: true });
+	assert.equal(dry.changed, true);
+	assert.equal(existsSync(join(dryDir, "settings.json")), false);
+	assertKept(dryDir, dry, "dry-run result");
+});

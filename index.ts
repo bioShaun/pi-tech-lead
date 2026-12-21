@@ -587,7 +587,7 @@ async function handleSetupCommand(rawArgs: string, pi: ExtensionAPI, ctx: Extens
 		}
 	}
 
-	const result = applyNativeSetup({ agentDir: AGENT_DIR, activeTools, architectModel });
+	const result = applyNativeSetup({ agentDir: AGENT_DIR, activeTools, architectModel, cwd: ctx.cwd });
 	if (!result.ok) {
 		ctx.ui.notify(`tech-lead setup failed: ${result.error ?? "unknown error"}`, "warning");
 		return;
