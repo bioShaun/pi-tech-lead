@@ -444,3 +444,132 @@ for (const clearedBy of ["below-threshold", "compact"]) test(`busy context warni
 	await new Promise(resolve => setImmediate(resolve));
 	assert.equal(h.notices.filter(x => x.customType === "planner-only-context").length, 1, "cleared busy state must not emit a stale idle warning");
 });
+
+const contextWarnings = h => h.notices.filter(x => x.customType === "planner-only-context");
+const highContextTurn = (h, content) => h.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 200000, output: 1 }, ...(content ? { content } : {}) } }, h.ctx);
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+for (const probe of ["no-response", "slow-busy-reply"]) test(`unknown context busy probe (${probe}) warns as busy and keeps the idle follow-up`, async () => {
+	const h = harness();
+	await h.handlers.get("session_start")({ reason: "new" }, h.ctx);
+	let reply;
+	if (probe === "no-response") h.setResponse(undefined);
+	else reply = heldReply(h);
+	const pending = highContextTurn(h);
+	if (reply) {
+		await new Promise(resolve => setTimeout(resolve, 150));
+		await reply(data({ fleet: { ...status.fleet, totalActive: 1 } }));
+	}
+	await pending;
+	let warnings = contextWarnings(h);
+	assert.equal(warnings.length, 1);
+	assert.match(warnings[0].content, /do NOT call the handoff tool yet/);
+	assert.doesNotMatch(warnings[0].content, /prepare a complete handoff brief/);
+
+	await highContextTurn(h);
+	assert.equal(contextWarnings(h).length, 1, "repeated unknown probe must not duplicate the busy warning");
+
+	h.setResponse(data({ fleet: { ...status.fleet, totalActive: 0 } }));
+	h.events.emit("subagent:async-complete", { sessionId: "source", runId: "child-1" });
+	await tick();
+	warnings = contextWarnings(h);
+	assert.equal(warnings.length, 2, "confirmed idle after an unknown probe must emit the idle reminder");
+	assert.match(warnings[1].content, /prepare a complete handoff brief/);
+});
+
+test("session_tree during the context warning probe does not lose the warning", async () => {
+	const h = harness();
+	await h.handlers.get("session_start")({ reason: "new" }, h.ctx);
+	const reply = heldReply(h);
+	const pending = highContextTurn(h);
+	await tick();
+	await h.handlers.get("session_tree")({}, h.ctx);
+	await reply(data({}));
+	await pending;
+	assert.equal(contextWarnings(h).length, 0, "the stale probe itself must not send");
+	await highContextTurn(h);
+	assert.equal(contextWarnings(h).length, 1, "a later high-context turn must emit the warning abandoned by session_tree");
+	await highContextTurn(h);
+	assert.equal(contextWarnings(h).length, 1, "the re-issued warning must still be deduplicated");
+});
+
+test("late context warning probe after reset does not release a newer claim", async () => {
+	const h = harness();
+	await h.handlers.get("session_start")({ reason: "new" }, h.ctx);
+	const oldReply = heldReply(h);
+	const oldPending = highContextTurn(h);
+	await tick();
+	await h.handlers.get("session_start")({ reason: "reset" }, h.ctx);
+	// The newer claim is sent without a probe (handoff off), so it stays claimed while the old probe is still pending.
+	await h.commands.get("tech-lead").handler("handoff-mode off", h.ctx);
+	h.setResponse(data({}));
+	await highContextTurn(h);
+	assert.equal(contextWarnings(h).length, 1, "the newer claim sends exactly once");
+	await oldReply(data({}));
+	await oldPending;
+	assert.equal(contextWarnings(h).length, 1, "the stale old probe must not send");
+	await h.commands.get("tech-lead").handler("handoff-mode auto", h.ctx);
+	await highContextTurn(h);
+	assert.equal(contextWarnings(h).length, 1, "the late old probe must not release the newer claim");
+});
+
+for (const { label, toolCall } of [
+	{ label: "subagent launch", toolCall: { type: "toolCall", name: "subagent", arguments: { agent: "reviewer", task: "x" } } },
+	{ label: "subagent action resume", toolCall: { type: "toolCall", name: "subagent", arguments: { action: "resume", id: "r1", message: "go" } } },
+	{ label: "subagent_resume", toolCall: { type: "toolCall", name: "subagent_resume", arguments: { id: "r1", message: "go" } } },
+	{ label: "subagent_workflow", toolCall: { type: "toolCall", name: "subagent_workflow", arguments: { script: "return 1" } } },
+]) test(`same-turn ${label} warns as busy even when status RPC replies idle`, async () => {
+	const h = harness();
+	await h.handlers.get("session_start")({ reason: "new" }, h.ctx);
+	h.setResponse(data({ fleet: { ...status.fleet, totalActive: 0 } }));
+	const rpcBefore = h.events.emitted.filter(([event, payload]) => event === "subagents:rpc:v1:request" && payload?.method === "status").length;
+	await highContextTurn(h, [toolCall]);
+	const rpcAfter = h.events.emitted.filter(([event, payload]) => event === "subagents:rpc:v1:request" && payload?.method === "status").length;
+	assert.equal(rpcAfter, rpcBefore, "must not trust a pre-execution status RPC probe on a launching turn");
+	let warnings = contextWarnings(h);
+	assert.equal(warnings.length, 1);
+	assert.match(warnings[0].content, /do NOT call the handoff tool yet/);
+	assert.doesNotMatch(warnings[0].content, /prepare a complete handoff brief/);
+
+	h.events.emit("subagent:async-complete", { sessionId: "source", runId: "child-1" });
+	await tick();
+	warnings = contextWarnings(h);
+	assert.equal(warnings.length, 2, "idle reminder must follow once async completion confirms idle");
+	assert.match(warnings[1].content, /prepare a complete handoff brief/);
+});
+
+test("already-busy context warning is not cleared on a turn launching another async subagent", async () => {
+	const h = harness();
+	await h.handlers.get("session_start")({ reason: "new" }, h.ctx);
+	h.setResponse(data({ fleet: { ...status.fleet, totalActive: 1 } }));
+	await highContextTurn(h);
+	assert.equal(contextWarnings(h).length, 1);
+	assert.match(contextWarnings(h)[0].content, /do NOT call the handoff tool yet/);
+
+	h.setResponse(data({ fleet: { ...status.fleet, totalActive: 0 } }));
+	await highContextTurn(h, [{ type: "toolCall", name: "subagent", arguments: { agent: "worker", task: "more work" } }]);
+	await tick();
+	assert.equal(contextWarnings(h).length, 1, "launching another async subagent must keep busy state");
+
+	h.events.emit("subagent:async-complete", { sessionId: "source", runId: "child-2" });
+	await tick();
+	assert.equal(contextWarnings(h).length, 2);
+	assert.match(contextWarnings(h)[1].content, /prepare a complete handoff brief/);
+});
+
+for (const { label, toolCall } of [
+	{ label: "subagent status", toolCall: { type: "toolCall", name: "subagent", arguments: { action: "status" } } },
+	{ label: "subagent foreground async:false", toolCall: { type: "toolCall", name: "subagent", arguments: { agent: "scout", task: "x", async: false } } },
+	{ label: "subagent_workflow validate:true", toolCall: { type: "toolCall", name: "subagent_workflow", arguments: { validate: true } } },
+]) test(`non-launching ${label} still probes status and warns as idle when idle`, async () => {
+	const h = harness();
+	await h.handlers.get("session_start")({ reason: "new" }, h.ctx);
+	h.setResponse(data({ fleet: { ...status.fleet, totalActive: 0 } }));
+	const rpcBefore = h.events.emitted.filter(([event, payload]) => event === "subagents:rpc:v1:request" && payload?.method === "status").length;
+	await highContextTurn(h, [toolCall]);
+	const rpcAfter = h.events.emitted.filter(([event, payload]) => event === "subagents:rpc:v1:request" && payload?.method === "status").length;
+	assert.equal(rpcAfter, rpcBefore + 1, "non-launching call must still probe status RPC");
+	const warnings = contextWarnings(h);
+	assert.equal(warnings.length, 1);
+	assert.match(warnings[0].content, /prepare a complete handoff brief/);
+});

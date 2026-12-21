@@ -163,6 +163,8 @@ export class PlannerSession {
 	rootContext: number | undefined;
 	contextWarned = false;
 	contextWarnedBusy = false;
+	/** Token of the probe that currently owns the context-warning claim. */
+	contextWarningOwner: object | undefined;
 	contextBusyCheckInFlight = false;
 	nativeChild: NativeChildSnapshot | undefined;
 	nativeGeneration = 0;
@@ -173,6 +175,7 @@ export class PlannerSession {
 		this.rootContext = undefined;
 		this.contextWarned = false;
 		this.contextWarnedBusy = false;
+		this.contextWarningOwner = undefined;
 		this.contextBusyCheckInFlight = false;
 		this.nativeChild = undefined;
 		this.nativeGeneration++;
@@ -226,22 +229,32 @@ export class PlannerSession {
 		if (context <= contextWarnThreshold()) {
 			this.contextWarned = false;
 			this.contextWarnedBusy = false;
+			this.contextWarningOwner = undefined;
 		}
 		this.totals.rootTokens += usage.tokens;
 		this.totals.rootCost += usage.cost;
 	}
 
-	/** True once per threshold crossing: the caller owns sending the warning. */
+	/** True once per threshold crossing: the caller owns sending the warning (token in contextWarningOwner). */
 	claimContextWarning(): boolean {
 		if (this.contextWarned || !this.highContext) return false;
 		this.contextWarned = true;
+		this.contextWarningOwner = {};
 		return true;
+	}
+
+	/** Release an abandoned claim so a later high-context turn can warn; a no-op if the claim was reset or re-claimed since. */
+	releaseContextWarning(owner: object): void {
+		if (this.contextWarningOwner !== owner) return;
+		this.contextWarned = false;
+		this.contextWarningOwner = undefined;
 	}
 
 	noteCompacted(): void {
 		this.rootContext = undefined;
 		this.contextWarned = false;
 		this.contextWarnedBusy = false;
+		this.contextWarningOwner = undefined;
 		this.contextBusyCheckInFlight = false;
 	}
 
@@ -628,6 +641,25 @@ async function plannerCommand(runtime: PlannerRuntime, args: string, ctx: Extens
 	notifyStatus(runtime, ctx);
 }
 
+function launchesAsyncSubagent(message: Parameters<typeof rootUsageOf>[0]): boolean {
+	if (message?.role !== "assistant" || !Array.isArray(message.content)) return false;
+	for (const block of message.content) {
+		if (!block || typeof block !== "object" || block.type !== "toolCall") continue;
+		const call = block as { name?: unknown; arguments?: unknown };
+		const name = call.name;
+		const rec = call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)
+			? call.arguments as Record<string, unknown>
+			: undefined;
+		if (name === "subagent_resume") return true;
+		if (name === "subagent_workflow" && rec?.validate !== true && rec?.async !== false) return true;
+		if (name === "subagent") {
+			const action = typeof rec?.action === "string" ? rec.action : undefined;
+			if (action === "resume" || (!action && rec?.async !== false)) return true;
+		}
+	}
+	return false;
+}
+
 async function onMessageEnd(runtime: PlannerRuntime, message: Parameters<typeof rootUsageOf>[0], ctx: ExtensionContext): Promise<void> {
 	const mode = modeOf(runtime);
 	if (mode === "off") return;
@@ -637,8 +669,15 @@ async function onMessageEnd(runtime: PlannerRuntime, message: Parameters<typeof 
 	const context = host.contextTokens(ctx) ?? usage.context;
 	session.recordRootTurn(usage, context);
 	updateStatus(session, ctx, mode);
+	const launchesAsync = launchesAsyncSubagent(message);
 	if (session.claimContextWarning()) {
 		if (mode === "native" && handoffMode() !== "off") {
+			if (launchesAsync) {
+				session.contextWarnedBusy = true;
+				sendContextWarning(host, context, "busy");
+				return;
+			}
+			const warningClaim = session.contextWarningOwner;
 			const generation = session.nativeGeneration;
 			const sessionId = ctx.sessionManager?.getSessionId?.();
 			const activity = await runtime.handoff.nativeActivity(100);
@@ -647,8 +686,20 @@ async function onMessageEnd(runtime: PlannerRuntime, message: Parameters<typeof 
 				session.nativeGeneration !== generation ||
 				ctx.sessionManager?.getSessionId?.() !== sessionId ||
 				!session.highContext
-			) return;
-			if (activity === "busy") {
+			) {
+				// session_tree / cost refresh bump nativeGeneration without resetting the claim; give it back
+				// so a later high-context turn warns. Only the still-owning probe, same session, still high.
+				if (
+					session.nativeGeneration !== generation &&
+					ctx.sessionManager?.getSessionId?.() === sessionId &&
+					session.highContext
+				) {
+					if (warningClaim) session.releaseContextWarning(warningClaim);
+				}
+				return;
+			}
+			// handoff refuses every non-idle activity (busy or unknown) and drops the brief, so unknown warns as busy.
+			if (activity !== "idle") {
 				session.contextWarnedBusy = true;
 				sendContextWarning(host, context, "busy");
 			} else {
@@ -658,7 +709,7 @@ async function onMessageEnd(runtime: PlannerRuntime, message: Parameters<typeof 
 			return;
 		}
 		sendContextWarning(host, context, "idle");
-	} else if (mode === "native" && session.contextWarnedBusy && session.highContext) {
+	} else if (mode === "native" && session.contextWarnedBusy && session.highContext && !launchesAsync) {
 		await checkNativeBusyContextCleared(runtime, ctx);
 	}
 }

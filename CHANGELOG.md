@@ -2,6 +2,11 @@
 
 ## 0.9.0-lite.0 - unreleased
 
+- 2026-12-21 Fix Native context-warning races and bump isolated release fixture to `pi-subagents@0.91.0`:
+  - Treat unknown status probes as busy (`index.ts`, issue #66 / PR #67): when `nativeActivity(100)` returns any non-`idle` state (timeout, transport error, failure or invalid reply), send the busy wording ("do NOT call the handoff tool yet") and keep `contextWarnedBusy = true` so the idle reminder follows once a recheck confirms idle. When a probe is abandoned because `nativeGeneration` changed (e.g. `session_tree` or cost refresh), release the claim via `contextWarningOwner` only if that probe still owns it, the session matches, and context is still high.
+  - Guard against same-turn async subagent-launch steer races (`index.ts`): `onMessageEnd` now checks `launchesAsyncSubagent(message)` (`subagent` launch without `async: false`, `subagent({ action: "resume" })`, `subagent_resume`, and `subagent_workflow` without `validate: true` / `async: false`). Because `message_end` fires before tool execution, such turns now emit the busy warning immediately instead of trusting a pre-execution `"idle"` probe, and skip `checkNativeBusyContextCleared` while already busy.
+  - Bump `fixtures/isolated-release` from `pi-subagents` `0.90.0` to `0.91.0` (keeping `@earendil-works/pi-ai` and `@earendil-works/pi-coding-agent` at `1.7.0`) and sync `README.md` / `README.zh-CN.md`.
+
 - 2026-12-16 Docs: Lite is frozen and will be removed in 1.0. `AGENTS.md`, `CONTEXT.md`, and `docs/native-mode.md` say so for agents. No runtime change.
 
 - 2026-12-07 Lite retired from the user-facing docs: both READMEs no longer introduce Lite or frame the extension as `native` vs `lite` modes (the mode table is replaced by a short "How Root decides" section, the mode-switch commands and the Lite rows/links are gone, and `PI_PLANNER_ONLY_MODE` is documented only as `off`). `docs/lite-mode.md` is removed and the diagram titles no longer say "Native mode". Lite itself still runs, so the history stays in this changelog, `docs/pi-planner-only-subtraction-plan.md`, `docs/orchestration-evolution.md`, and tag `legacy-full-audit`; the code removal is planned for a later iteration. `index.test.mjs` now guards the same two decision-rule phrases in the README section that states them, with fault injection.
