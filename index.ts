@@ -7,6 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { runtimeSource } from "./runtime-source.ts";
 import { Type } from "typebox";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { AGENT_DIR, DEFAULT_LIMITS, loadConfig } from "./config.ts";
@@ -312,6 +313,9 @@ function bindMode(runtime: PlannerRuntime, reason: string | undefined, ctx: Exte
 	session.mode = selected;
 	session.modeBound = true;
 	session.modeSessionId = sessionId;
+	if (selected === "native" && reason !== "tree") {
+		pi.appendEntry?.("planner-only-runtime", { version: 1, source: runtimeSource });
+	}
 	if (fresh && typeof pi.appendEntry === "function") pi.appendEntry(MODE_ENTRY, { mode: selected });
 	return true;
 }
@@ -625,6 +629,10 @@ async function handleSetupCommand(rawArgs: string, pi: ExtensionAPI, ctx: Extens
 async function plannerCommand(runtime: PlannerRuntime, args: string, ctx: ExtensionCommandContext): Promise<void> {
 	const raw = args.trim();
 	const cmd = raw.toLowerCase();
+	if (cmd === "version") {
+		ctx.ui.notify(`tech-lead source at load: ${runtimeSource}`, "info");
+		return;
+	}
 	if (/^setup(?:\s|$)/.test(cmd)) {
 		await handleSetupCommand(raw.slice(5).trim(), runtime.pi, ctx);
 		return;
@@ -908,7 +916,7 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 	});
 
 	pi.registerCommand("tech-lead", {
-		description: "tech-lead on | off | native | lite | status | setup [--check | --architect-model <provider/model>] | mainline [set <goal> [--doc <path.md>] | clear] | handoff-status | handoff-retry | handoff-mode [off|confirm|auto] | handoff [goal] | handoff drop",
+		description: "tech-lead on | off | native | lite | status | version | setup [--check | --architect-model <provider/model>] | mainline [set <goal> [--doc <path.md>] | clear] | handoff-status | handoff-retry | handoff-mode [off|confirm|auto] | handoff [goal] | handoff drop",
 		handler: (args, ctx) => plannerCommand(runtime, args, ctx),
 	});
 
@@ -940,7 +948,7 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 	pi.on("session_before_tree", async (_event, ctx) => guardSessionBoundary(runtime, ctx));
 	pi.on("session_tree", async (_event, ctx) => {
 		cancelNativeRequest?.();
-		if (bindMode(runtime, "resume", ctx)) syncTools(runtime);
+		if (bindMode(runtime, "tree", ctx)) syncTools(runtime);
 		nativeContext = ctx;
 		session.nativeChild = undefined;
 		session.nativeGeneration++;

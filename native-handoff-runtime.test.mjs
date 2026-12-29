@@ -108,6 +108,7 @@ test(`Pi ${VERSION}: recover a refused call from the active branch`, { timeout: 
 	assert.deepEqual(errors, []);
 	assert.equal(sessions.length, 2, notices.join("\n"));
 	const entries = runtime.session.sessionManager.getEntries();
+	assert.match(entries.find(e => e.customType === "planner-only-runtime").data.source, /^[a-f0-9]{64}$/);
 	assert.equal(entries.filter(e => e.message?.role === "user" && JSON.stringify(e.message.content).includes(briefs[0])).length, 1);
 });
 

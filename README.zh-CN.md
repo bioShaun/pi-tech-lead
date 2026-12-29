@@ -75,6 +75,7 @@ pi install https://github.com/bioShaun/pi-tech-lead
 | `/tech-lead mainline set <目标> [--doc <路径.md>]` | 空闲时设置或替换主线。开始新任务可用 `/tech-lead mainline clear` 清空。 |
 | `/tech-lead handoff-status` | 当前子代理是 `idle`、`busy` 还是 `unknown`。 |
 | `/tech-lead handoff-retry` | Native 因忙碌或状态未知拒绝调度后，确认原简报仍适用，再从原会话当前分支手动重试。须在发送新消息或重载前执行。 |
+| `/tech-lead version` | 查看模块加载时的源码指纹，供[交付核验](docs/native-delivery.md)使用。 |
 | `/tech-lead handoff-mode [off\|confirm\|auto]` | 查看或保存 handoff 模式。 |
 
 ## 模型

@@ -134,6 +134,14 @@ test("explicit mainline changes follow the active branch, clear survives resume 
 });
 const data = patch => ({ version: 1, success: true, data: { ...status, ...patch } });
 
+test("Native records the load-time source digest and exposes it to the operator", async () => {
+	const h = await ready();
+	const digest = h.branch().find(e => e.customType === "planner-only-runtime").data.source;
+	assert.match(digest, /^[a-f0-9]{64}$/);
+	await h.commands.get("tech-lead").handler("version", h.ctx);
+	assert.ok(h.notices.at(-1).endsWith(digest));
+});
+
 async function refusedCall(response) {
 	const h = await ready();
 	h.branch().push({ type: "message", message: { role: "assistant", content: [

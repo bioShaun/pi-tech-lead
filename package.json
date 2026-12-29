@@ -23,6 +23,7 @@
     "README.md",
     "README.zh-CN.md",
     "index.ts",
+    "runtime-source.ts",
     "config.ts",
     "delegate.ts",
     "format.ts",

@@ -4,6 +4,34 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { MAX_FINGERPRINT_PATHS, auditArgv, captureBase, classifyChangedPaths, gitCommit, parseStatusZ, runGitAudit, summarizeWork } from "./git.ts";
 import { noGit, tempDir } from "./test-helpers.mjs";
+import { sourceDigest } from "./runtime-source.ts";
+import { fileURLToPath } from "node:url";
+
+{
+	const cwd = tempDir("delivery-check-");
+	const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+	try {
+		git("init", "-q");
+		writeFileSync(join(cwd, "package.json"), JSON.stringify({ files: ["index.ts"] }));
+		writeFileSync(join(cwd, "index.ts"), "original");
+		git("add", ".");
+		git("-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "-qm", "fixture");
+		const receipt = join(cwd, ".git", "review.json");
+		const review = { commit: git("rev-parse", "HEAD"), reviewer: "fixture", verdict: "pass", evidence: "fixture-1" };
+		const digest = sourceDigest(cwd);
+		const check = (fields = {}, source = digest) => {
+			writeFileSync(receipt, JSON.stringify({ ...review, ...fields }));
+			return execFileSync(process.execPath, [fileURLToPath(new URL("./scripts/check-delivery.mjs", import.meta.url)), receipt, source], { cwd, stdio: "pipe" });
+		};
+		assert.equal(JSON.parse(check()).commit, review.commit);
+		assert.throws(() => check({ verdict: "fail" }), /Missing passing/);
+		assert.throws(() => check({ commit: "stale" }), /differs from reviewed commit/);
+		assert.throws(() => check({}, "unknown"), /Loaded source differs/);
+		writeFileSync(join(cwd, "index.ts"), "changed");
+		assert.notEqual(sourceDigest(cwd), digest);
+		assert.throws(() => check(), /dirty/);
+	} finally { rmSync(cwd, { recursive: true, force: true }); }
+}
 
 // Every call carries the safe prefix; diffs never run external drivers.
 // --no-optional-locks only when `git --version` says >= 2.15; probed once per runner.
