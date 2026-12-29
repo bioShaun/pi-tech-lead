@@ -74,6 +74,7 @@ The four specialists are not a pipeline. Most tasks use one or two of them.
 | `/tech-lead mainline` | Show the current branch's task goal and optional Markdown path. Native records them at the first handoff and carries them forward unchanged. |
 | `/tech-lead mainline set <goal> [--doc <path.md>]` | Set or replace the goal while idle. Use `/tech-lead mainline clear` to start another task. |
 | `/tech-lead handoff-status` | Are subagents `idle`, `busy`, or `unknown`? |
+| `/tech-lead handoff-retry` | After a busy or unknown Native refusal, retry the original brief from this branch if still current. Run before sending a new message or reloading. |
 | `/tech-lead handoff-mode [off\|confirm\|auto]` | View or persist the handoff mode. |
 
 ## Models

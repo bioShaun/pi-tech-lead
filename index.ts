@@ -397,7 +397,7 @@ function sendContextWarning(runtime: PlannerRuntime, ctx: ExtensionContext, toke
 	const advice = mode === "off"
 		? "At a task boundary, suggest the user run /tech-lead handoff for a fresh session from a brief, or use /compact with what to keep if the context is mostly stale exploration. This is advisory; do not initiate a handoff."
 		: activity === "busy"
-			? "Background subagents are still running — do NOT call the handoff tool yet (it will be refused and the brief discarded). Wait for running subagents to finish and inspect their results, then hand off authorized remaining work with the handoff tool."
+			? "Background activity has not been confirmed idle — do NOT call the handoff tool yet. Wait for subagents to finish and inspect their results, then hand off authorized remaining work with the handoff tool."
 			: mode === "confirm"
 				? `${continuation} The fresh session opens with the brief in the editor for the user to submit. Do not fabricate a brief or force a session replacement.`
 				: `${continuation} Auto mode submits it in a fresh session automatically. Do not fabricate a brief or force a session replacement.`;
@@ -903,12 +903,12 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 			if (typeof params.progress !== "string" || params.progress.length < 1 || params.progress.length > 600) {
 				return { content: [{ type: "text" as const, text: "Handoff refused: progress must be a string of 1-600 characters." }], details: { ok: false } };
 			}
-			return handoff.schedule(params, ctx);
+			return handoff.schedule(params, ctx, _toolCallId);
 		},
 	});
 
 	pi.registerCommand("tech-lead", {
-		description: "tech-lead on | off | native | lite | status | setup [--check | --architect-model <provider/model>] | mainline [set <goal> [--doc <path.md>] | clear] | handoff-status | handoff-mode [off|confirm|auto] | handoff [goal] | handoff drop",
+		description: "tech-lead on | off | native | lite | status | setup [--check | --architect-model <provider/model>] | mainline [set <goal> [--doc <path.md>] | clear] | handoff-status | handoff-retry | handoff-mode [off|confirm|auto] | handoff [goal] | handoff drop",
 		handler: (args, ctx) => plannerCommand(runtime, args, ctx),
 	});
 

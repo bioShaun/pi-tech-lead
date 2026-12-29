@@ -134,6 +134,45 @@ test("explicit mainline changes follow the active branch, clear survives resume 
 });
 const data = patch => ({ version: 1, success: true, data: { ...status, ...patch } });
 
+async function refusedCall(response) {
+	const h = await ready();
+	h.branch().push({ type: "message", message: { role: "assistant", content: [
+		{ type: "toolCall", name: "handoff", id: "native", arguments: { brief, progress, mainline } },
+	] } });
+	h.setResponse(response);
+	assert.match((await schedule(h)).content[0].text, /handoff-retry/);
+	await h.handlers.get("agent_settled")({}, h.ctx);
+	assert.equal(h.queued.length, 1);
+	return h;
+}
+
+test("explicit recovery rechecks activity and preserves the source brief and progress", async () => {
+	const h = await refusedCall(data({ fleet: { ...status.fleet, totalActive: 1 } }));
+	await h.commands.get("tech-lead").handler("handoff-retry", h.ctx);
+	assert.equal(h.calls(), 0);
+	h.setResponse(data({}));
+	await h.commands.get("tech-lead").handler("handoff", h.ctx);
+	assert.equal(h.calls(), 1);
+	const transfer = h.branch().find(e => e.customType === "planner-only-handoff-transfer");
+	assert.equal(transfer.data.pending.brief, brief);
+	assert.equal(transfer.data.pending.progress, progress);
+	assert.deepEqual(transfer.data.pending.mainline, mainline);
+});
+
+for (const action of ["drop", "user", "session", "branch", "wrong-id", "clear", "set", "idle"]) test(`unknown status recovery: ${action}`, async () => {
+	const h = await refusedCall({ version: 1, success: false });
+	if (action === "clear") await command(h, "mainline clear");
+	if (action === "set") await command(h, "mainline set New task");
+	if (action === "drop") await h.commands.get("tech-lead").handler("handoff drop", h.ctx);
+	if (action === "user") await h.handlers.get("input")({ source: "interactive", text: "new goal" }, h.ctx);
+	if (action === "session") h.sessionId("other");
+	if (action === "branch") h.branch().pop();
+	if (action === "wrong-id") h.branch().at(-1).message.content[0].id = "other";
+	h.setResponse(data({}));
+	await h.commands.get("tech-lead").handler("handoff-retry", h.ctx);
+	assert.equal(h.calls(), action === "idle" ? 1 : 0);
+});
+
 test("Native tools and context warning", async () => {
 	const h = await ready();
 	assert.ok(h.active().includes("handoff"));

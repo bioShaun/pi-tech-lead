@@ -27,8 +27,13 @@ async function fixture(t, count, invalidate) {
 	const briefs = Array.from({ length: count }, (_, i) => `BRIEF-${i}-UNIQUE Preserve the work and continue the next authorized action. `.repeat(5));
 	const progress = "Completed: setup.\nRemaining: work.\nNext: continue.";
 	const bus = createEventBus();
+	let busy = false;
 	bus.on("subagents:rpc:v1:request", request => {
 		if (request.method !== "status") return;
+		if (busy) {
+			bus.emit(`subagents:rpc:v1:reply:${request.requestId}`, { version: 1, requestId: request.requestId, success: false });
+			return;
+		}
 		bus.emit(`subagents:rpc:v1:reply:${request.requestId}`, { version: 1, requestId: request.requestId, success: true, data: { fleet: { version: 1, entries: [], totalActive: 0, omitted: 0 }, asyncSnapshot: { kind: "pi-subagents.async-status-snapshot", version: 1, generatedAt: 1, caps: { maxRuns: 20, maxChildrenPerNode: 8, maxDepth: 3, maxStringLength: 160, maxSerializedBytes: 32768 }, runs: [], omitted: { runs: 0, children: 0, byteLimitExceeded: false } } } });
 	});
 	const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
@@ -89,8 +94,22 @@ async function fixture(t, count, invalidate) {
 	runtime.session.setThinkingLevel("high");
 	assert.equal(runtime.session.thinkingLevel, "high");
 	t.after(() => { runtime.session.dispose(); bus.clear(); rmSync(dir, { recursive: true, force: true }); });
-	return { runtime, sessions, briefs, progress, model, errors, notices, outerDone, statuses };
+	return { runtime, sessions, briefs, progress, model, errors, notices, outerDone, statuses, failProbe: value => { busy = value; } };
 }
+
+test(`Pi ${VERSION}: recover a refused call from the active branch`, { timeout: 15000 }, async t => {
+	const { runtime, sessions, briefs, errors, notices, failProbe } = await fixture(t, 1);
+	failProbe(true);
+	await runtime.session.prompt("/tech-lead handoff");
+	await runtime.session.waitForIdle();
+	assert.equal(sessions.length, 1);
+	failProbe(false);
+	await runtime.session.prompt("/tech-lead handoff-retry");
+	assert.deepEqual(errors, []);
+	assert.equal(sessions.length, 2, notices.join("\n"));
+	const entries = runtime.session.sessionManager.getEntries();
+	assert.equal(entries.filter(e => e.message?.role === "user" && JSON.stringify(e.message.content).includes(briefs[0])).length, 1);
+});
 
 for (const invalidate of [undefined, "once", "every"]) for (const count of [1, 3]) test(`Pi ${VERSION}: ${count} Native handoff${count === 1 ? "" : "s nested during delivery"}${invalidate ? ` with extension cache invalidation (${invalidate})` : ""}`, { timeout: 15000 }, async t => {
 	const { runtime, sessions, briefs, progress, model, errors, notices, outerDone, statuses } = await fixture(t, count, invalidate);

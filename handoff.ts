@@ -209,6 +209,8 @@ function nativeStatusActivity(raw: unknown, requestId: string): NativeActivity {
 export class RootHandoff {
 	readonly #runtime: HandoffRuntime;
 	#pending: PendingHandoff | undefined;
+	// Reference only: the refused brief stays in the original tool call.
+	#retry: { call: string; session: string } | undefined;
 	#requested = false;
 	#revision = 0;
 	#dispatching = false;
@@ -294,6 +296,7 @@ export class RootHandoff {
 
 	/** A new conversation discards its pending brief and explicit request. */
 	reset(): void {
+		this.#retry = undefined;
 		this.#revision++;
 		this.#pending = undefined;
 		this.#requested = false;
@@ -302,6 +305,7 @@ export class RootHandoff {
 	}
 
 	deactivate(): void {
+		this.#retry = undefined;
 		this.#revision++;
 		const finishedTakeover = this.#adopting === undefined && this.#adopted !== undefined && this.#pending === this.#adopted
 			&& (this.#transfer?.status === "adopted" || this.#transfer?.status === "failed");
@@ -317,6 +321,7 @@ export class RootHandoff {
 
 	/** A real user turn breaks the chain; injected messages must not call this. */
 	userInput(ctx: ExtensionContext): void {
+		this.#retry = undefined;
 		if (this.#runtime.mode() === "off") return;
 		if (this.#chain(ctx) !== 0) this.#writeChain(0);
 		if (this.#transfer?.status === "adopted" || this.#transfer?.status === "accepted") {
@@ -352,7 +357,7 @@ export class RootHandoff {
 		this.#runtime.pi.appendEntry(MAINLINE_ENTRY, { version: 1, mainline: mainline ?? null });
 	}
 
-	schedule(params: { brief: string; progress?: string; cwd?: string; mainline?: TaskMainline }, ctx: ExtensionContext) {
+	schedule(params: { brief: string; progress?: string; cwd?: string; mainline?: TaskMainline }, ctx: ExtensionContext, call?: string) {
 		if (this.#runtime.mode() === "off") return result("Handoff unavailable: tech-lead mode is inactive.", false);
 		if (!ctx.hasUI) return result("Handoff refused: a UI session is required.", false);
 		const reason = this.#refusal(params.brief);
@@ -365,9 +370,10 @@ export class RootHandoff {
 		const replacing = !!this.#pending;
 		if (replacing) this.#revision++;
 		const pending: PendingHandoff = { brief: params.brief, progress: params.progress, origin: this.#requested ? "user" : "root", cwd: params.cwd ? resolve(ctx.cwd, params.cwd) : ctx.cwd, sessionFile: this.#runtime.host.sessionFile(ctx), sourceMode: this.#runtime.mode() };
+		this.#retry = undefined;
 		if (pending.sourceMode === "native") {
 			pending.mainline = mainline;
-			return this.#scheduleNative(pending, ctx, replacing, inherited);
+			return this.#scheduleNative(pending, ctx, replacing, inherited, call);
 		}
 		this.#requested = false;
 		this.#pending = pending;
@@ -378,7 +384,7 @@ export class RootHandoff {
 		return result(`Handoff scheduled${replacing ? "; it replaces the earlier brief kept after a failed delivery." : ": a new session will start with this brief after this turn ends."} Stop working now; end your turn with a one-line note to the user.`, true);
 	}
 
-	async #scheduleNative(pending: PendingHandoff, ctx: ExtensionContext, replacing: boolean, inherited?: TaskMainline) {
+	async #scheduleNative(pending: PendingHandoff, ctx: ExtensionContext, replacing: boolean, inherited?: TaskMainline, call?: string) {
 		const requested = this.#requested;
 		this.#requested = false;
 		this.#pending = pending;
@@ -394,7 +400,10 @@ export class RootHandoff {
 		if (activity !== "idle") {
 			this.#pending = undefined;
 			this.#requested = requested;
-			return result(activity === "busy" ? "Handoff refused: Native activity is busy; subagents are still running; the brief was not kept. Wait for them to finish, then call handoff again with the full brief." : `Handoff refused: Native subagent status could not be confirmed: ${activity}; the brief was not kept. Call handoff again later with the full brief, or tell the user.`, false);
+			if (call && sessionId) this.#retry = { call, session: sessionId };
+			const reason = activity === "busy" ? "Native activity is busy; subagents are still running" : `Native subagent status could not be confirmed: ${activity}`;
+			const retry = this.#retry ? " If still current, the user can run /tech-lead handoff-retry from this branch before sending another message." : "";
+			return result(`Handoff refused: ${reason}; the brief was not kept in the queue.${retry} Otherwise submit an updated brief once idle.`, false);
 		}
 		if (!sameMainline(inherited, currentMainline(ctx))) {
 			this.#pending = undefined;
@@ -439,6 +448,30 @@ export class RootHandoff {
 		});
 	}
 
+	#recover(ctx: ExtensionCommandContext): PendingHandoff | undefined {
+		const ref = this.#retry;
+		if (!ref || this.#runtime.mode() !== "native" || !ctx.hasUI || !ctx.isIdle() || this.#pending || this.#dispatching ||
+			ref.session !== ctx.sessionManager.getSessionId()) return;
+		const branch = ctx.sessionManager.getBranch();
+		for (let i = branch.length - 1; i >= 0; i--) {
+			const entry = branch[i];
+			if (entry.type !== "message") continue;
+			if (entry.message.role === "user") return;
+			if (entry.message.role !== "assistant") continue;
+			for (const block of entry.message.content) {
+				if (block.type !== "toolCall" || block.name !== "handoff") continue;
+				const { brief, progress, cwd } = block.arguments;
+				if (block.id !== ref.call || typeof brief !== "string" || brief.length < 200 || typeof progress !== "string" ||
+					!progress.trim() || progress.length > 600 || (cwd !== undefined && typeof cwd !== "string")) return;
+				const inherited = currentMainline(ctx);
+				const mainline = block.arguments.mainline === undefined ? inherited : parseMainline(block.arguments.mainline);
+				if (!mainline || (inherited && !sameMainline(inherited, mainline))) return;
+				return { mainline, brief, progress, cwd: cwd ? resolve(ctx.cwd, cwd) : ctx.cwd, sourceMode: "native", origin: "user",
+					sessionFile: this.#runtime.host.sessionFile(ctx), manualOnly: true };
+			}
+		}
+	}
+
 	/** Handles handoff commands; false leaves unrelated planner commands to Root. */
 	async command(args: string, ctx: ExtensionCommandContext): Promise<boolean> {
 		const raw = args.trim();
@@ -455,6 +488,7 @@ export class RootHandoff {
 					return true;
 				}
 				this.#saveMainline(task || undefined);
+				this.#retry = undefined;
 				this.#runtime.host.sendMessage({ customType: MAINLINE_ENTRY, content: `[tech-lead] ${task ? mainlineText(task) : "Mainline cleared. Establish a new goal at the next handoff."} This continuity record grants no authorization.`, display: true });
 			}
 			return true;
@@ -492,12 +526,23 @@ export class RootHandoff {
 			ctx.ui.notify("handoff dropped", "info");
 			return true;
 		}
-		if (cmd !== "handoff" && !cmd.startsWith("handoff ")) return false;
+		if (cmd === "handoff-retry") {
+			const recovered = this.#recover(ctx);
+			if (!recovered) {
+				ctx.ui.notify("No recoverable refused handoff on this idle Native branch. Use /tech-lead handoff for a new brief or pending delivery.", "warning");
+				return true;
+			}
+			if (!currentMainline(ctx)) this.#saveMainline(recovered.mainline);
+			this.#retry = undefined;
+			this.#requested = false;
+			this.#pending = recovered;
+		} else if (cmd !== "handoff" && !cmd.startsWith("handoff ")) return false;
 		if (this.#runtime.mode() === "off" && !this.#pending) {
 			ctx.ui.notify("handoff requires tech-lead Native or Lite mode", "warning");
 			return true;
 		}
 		if (!this.#pending) {
+			this.#retry = undefined;
 			this.#requested = true;
 			const goal = raw.slice("handoff".length).trim();
 			this.#runtime.pi.sendUserMessage(`[tech-lead] The user asked for a handoff${goal ? ` (next goal: ${goal})` : ""}. Call the handoff tool now with a complete brief.`, ctx.isIdle?.() ? undefined : { deliverAs: "followUp" });

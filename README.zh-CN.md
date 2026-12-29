@@ -74,6 +74,7 @@ pi install https://github.com/bioShaun/pi-tech-lead
 | `/tech-lead mainline` | 查看当前分支的任务主线。Native 首次交接记录一句话目标和可选的 MD 路径，后续交接原样继承。 |
 | `/tech-lead mainline set <目标> [--doc <路径.md>]` | 空闲时设置或替换主线。开始新任务可用 `/tech-lead mainline clear` 清空。 |
 | `/tech-lead handoff-status` | 当前子代理是 `idle`、`busy` 还是 `unknown`。 |
+| `/tech-lead handoff-retry` | Native 因忙碌或状态未知拒绝调度后，确认原简报仍适用，再从原会话当前分支手动重试。须在发送新消息或重载前执行。 |
 | `/tech-lead handoff-mode [off\|confirm\|auto]` | 查看或保存 handoff 模式。 |
 
 ## 模型

@@ -67,7 +67,7 @@ In `confirm` and `auto` handoff modes the warning is busy-aware: if subagents ar
 
 **Task mainline.** When the branch has no mainline (including older sessions), supply `mainline: { goal: "Preserve the user's objective across session changes", document: ".scratch/handoff/README.md" }`. Use a one-line goal (1–600 characters); omit `document` for short tasks. For longer work, reference the existing task Markdown file. The plugin carries the path verbatim. The next Root should read it before continuing, report an unavailable file and avoid guessing acceptance criteria. The summary grants no additional authorization.
 
-Later calls can omit `mainline`. Native rejects changes through the tool. Ordinary messages, the auto limit, and `handoff drop` leave the branch's goal intact. `/tech-lead status` and `/tech-lead mainline` show it. While idle with no pending delivery, use `/tech-lead mainline set <goal> [--doc <path.md>]` to replace both fields or `/tech-lead mainline clear` before starting a different task. `/tech-lead handoff [goal]` supplies next-step guidance only.
+Later calls can omit `mainline`. Native rejects changes through the tool. Ordinary messages, the auto limit, and `handoff drop` leave the branch's goal intact. `/tech-lead status` and `/tech-lead mainline` show it. While idle with no pending delivery, use `/tech-lead mainline set <goal> [--doc <path.md>]` to replace both fields or `/tech-lead mainline clear` before starting a different task. Changing the goal invalidates a refused call's retry reference. `/tech-lead handoff [goal]` supplies next-step guidance only.
 
 Handoff modes:
 
@@ -77,7 +77,7 @@ Handoff modes:
 | `confirm` | Root prepares a brief into the editor for the user to submit |
 | `auto` | The brief is submitted automatically, up to `PI_PLANNER_ONLY_HANDOFF_AUTO_LIMIT` consecutive Root-initiated handoffs (default `3`) |
 
-A brief refused at scheduling is not retained. Failed, uncertain, or cancelled delivery keeps the brief and its progress for manual retry (`handoff`), discard (`handoff drop`), or replacement by a new brief.
+A scheduling refusal leaves no queued brief. After a Native busy or unknown refusal, `/tech-lead handoff-retry` looks up the original tool call on the active branch using an in-memory reference. Check that the old brief is still current first: this explicit user command rechecks activity and submits automatically, including in confirm mode. A new user message, reset, reload, drop or replacement invalidates the reference. Failed, uncertain, or cancelled delivery keeps the brief and its progress for manual retry (`handoff`), discard (`handoff drop`), or replacement by a new brief.
 
 The source mode, model, and known thinking level are carried into the new session. Native handoff checks `pi-subagents` status at scheduling and again immediately before session replacement — best effort, not an atomic barrier. A user-initiated `/new` is unaffected.
 
