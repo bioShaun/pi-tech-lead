@@ -4,6 +4,8 @@
 
 - 2026-12-29 Native: preserve a one-line task goal and optional Markdown path across handoffs and retries. Use `/tech-lead mainline` to inspect the current branch's goal, `set` to replace it, or `clear` to start another task.
 
+- 2026-12-26 Native: add explicit `/tech-lead handoff-retry` from the current branch after a busy or unknown refusal. Record a module-load source digest (`/tech-lead version`), add final review receipt verification and local weekly handoff counts. No automatic retry.
+
 - 2026-12-21 Fix Native context-warning races and bump isolated release fixture to `pi-subagents@0.91.0`:
   - Treat unknown status probes as busy (`index.ts`, issue #66 / PR #67): when `nativeActivity(100)` returns any non-`idle` state (timeout, transport error, failure or invalid reply), send the busy wording ("do NOT call the handoff tool yet") and keep `contextWarnedBusy = true` so the idle reminder follows once a recheck confirms idle. When a probe is abandoned because `nativeGeneration` changed (e.g. `session_tree` or cost refresh), release the claim via `contextWarningOwner` only if that probe still owns it, the session matches, and context is still high.
   - Guard against same-turn async subagent-launch steer races (`index.ts`): `onMessageEnd` now checks `launchesAsyncSubagent(message)` (`subagent` launch without `async: false`, `subagent({ action: "resume" })`, `subagent_resume`, and `subagent_workflow` without `validate: true` / `async: false`). Because `message_end` fires before tool execution, such turns now emit the busy warning immediately instead of trusting a pre-execution `"idle"` probe, and skip `checkNativeBusyContextCleared` while already busy.

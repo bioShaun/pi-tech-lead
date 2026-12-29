@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { fakeBus, tempDir } from "./test-helpers.mjs";
 
@@ -133,6 +135,27 @@ test("explicit mainline changes follow the active branch, clear survives resume 
 	assert.equal((await submit(independent)).details.ok, false);
 });
 const data = patch => ({ version: 1, success: true, data: { ...status, ...patch } });
+
+test("weekly report bounds dates, matches each scheduled brief once and excludes private text", () => {
+	const dir = tempDir("weekly-");
+	try {
+		const prompt = `[planner-only handoff] ${brief}`;
+		const transfer = { customType: "planner-only-handoff-transfer", data: { pending: { brief }, prompt } };
+		const rows = [
+			{ customType: "planner-only-context", content: "do NOT call the handoff tool yet" },
+			{ customType: "planner-only-context", content: "prepare a complete handoff brief" },
+			{ message: { role: "assistant", content: [{ type: "toolCall", id: "x", name: "handoff", arguments: { brief } }] } },
+			{ message: { role: "toolResult", toolName: "handoff", toolCallId: "x", content: "Handoff scheduled" } },
+			transfer, transfer, { message: { role: "user", content: prompt } },
+			{ timestamp: "2026-01-02T00:00:00Z", customType: "planner-only-context" },
+		];
+		writeFileSync(`${dir}/sample.jsonl`, rows.map(row => JSON.stringify({ timestamp: "2026-01-01T00:00:00Z", ...row })).join("\n"));
+		const output = execFileSync(process.execPath, [fileURLToPath(new URL("./scripts/weekly-handoff.mjs", import.meta.url)), dir, "2026-01-01", "2026-01-02"], { encoding: "utf8" });
+		assert.ok(!output.includes(brief));
+		const report = JSON.parse(output);
+		assert.deepEqual([report.warnings, report.idleAfterDeferred, report.transfers, report.matchedBriefs, report.matchedUserPrompts], [2, 1, 2, 1, 1]);
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test("Native records the load-time source digest and exposes it to the operator", async () => {
 	const h = await ready();
