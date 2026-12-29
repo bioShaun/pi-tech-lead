@@ -71,6 +71,8 @@ pi install https://github.com/bioShaun/pi-tech-lead
 | `/tech-lead status` | 会话用量合计、分角色占比、handoff 模式与链长，以及当前生效配置。 |
 | `/tech-lead setup [--check \| --architect-model <provider/model>]` | 只读检查（`--check`），或备份后配置 `reviewer` 与 `architect`。也可在终端运行 `node <installed-dir>/scripts/setup-native.mjs`。 |
 | `/tech-lead handoff [目标]` | 让 Root 写简报并在新会话继续。`handoff drop` 丢弃暂存的简报。 |
+| `/tech-lead mainline` | 查看当前分支的任务主线。Native 首次交接记录一句话目标和可选的 MD 路径，后续交接原样继承。 |
+| `/tech-lead mainline set <目标> [--doc <路径.md>]` | 空闲时设置或替换主线。开始新任务可用 `/tech-lead mainline clear` 清空。 |
 | `/tech-lead handoff-status` | 当前子代理是 `idle`、`busy` 还是 `unknown`。 |
 | `/tech-lead handoff-mode [off\|confirm\|auto]` | 查看或保存 handoff 模式。 |
 

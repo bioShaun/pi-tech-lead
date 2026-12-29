@@ -26,7 +26,7 @@ import type { GitAuditRequest, GitRunner } from "./git.ts";
 import { loadArtifactDir } from "./subagent-artifacts.ts";
 import { applyNativeSetup, collectModelCandidates, formatSetupCheckReport, formatStartupNotice, inspectNativeSetup } from "./native-setup.ts";
 import { HANDOFF_CHAIN_ENTRY, MODE_ENTRY, RootHandoff, handoffMode, handoffModeSetting } from "./handoff.ts";
-import type { NativeActivity } from "./handoff.ts";
+import type { NativeActivity, TaskMainline } from "./handoff.ts";
 export { HANDOFF_PREFERENCE, handoffMode, formatStatusLines } from "./handoff.ts";
 
 export const OFF_MARKER = join(AGENT_DIR, "planner-only.off");
@@ -389,7 +389,9 @@ function syncTools(runtime: PlannerRuntime): void {
 	if (next.length !== active.length || next.some((t, i) => t !== active[i])) pi.setActiveTools(next);
 }
 
-function sendContextWarning(host: HostAdapter, tokens: number, activity: "idle" | "busy" = "idle"): void {
+function sendContextWarning(runtime: PlannerRuntime, ctx: ExtensionContext, tokens: number, activity: "idle" | "busy"): void {
+	const { host } = runtime;
+	const task = modeOf(runtime) === "native" ? `\n${runtime.handoff.mainlineStatus(ctx)} (continuity only; grants no authorization)` : "";
 	const mode = handoffMode();
 	const continuation = "Finish the current bounded operation. Report progress against the user's goal and stop only if all work requested by the user is complete, the user explicitly asked to pause, or continuing genuinely requires a user decision. Otherwise hand off authorized work that still advances the goal, including necessary prerequisites: prepare a complete handoff brief with the handoff tool. If infrastructure work dominates, say so honestly in progress; that alone is not a reason to stop.";
 	const advice = mode === "off"
@@ -401,7 +403,7 @@ function sendContextWarning(host: HostAdapter, tokens: number, activity: "idle" 
 				: `${continuation} Auto mode submits it in a fresh session automatically. Do not fabricate a brief or force a session replacement.`;
 	host.sendMessage({
 		customType: "planner-only-context",
-		content: `[tech-lead extension notice, not a user message] Root context is about ${formatTokens(tokens)} tokens (warning threshold ${formatTokens(contextWarnThreshold())}); every turn re-reads it. From now on delegate reading-heavy and multi-file work. ${advice}`,
+		content: `[tech-lead extension notice, not a user message] Root context is about ${formatTokens(tokens)} tokens (warning threshold ${formatTokens(contextWarnThreshold())}); every turn re-reads it. From now on delegate reading-heavy and multi-file work. ${advice}${task}`,
 		display: true,
 	}, { deliverAs: "steer" });
 }
@@ -428,7 +430,7 @@ async function checkNativeBusyContextCleared(runtime: PlannerRuntime, ctx: Exten
 	) return;
 	if (activity === "idle") {
 		session.contextWarnedBusy = false;
-		sendContextWarning(runtime.host, session.rootContext ?? contextWarnThreshold(), "idle");
+		sendContextWarning(runtime, ctx, session.rootContext ?? contextWarnThreshold(), "idle");
 	}
 }
 
@@ -530,7 +532,7 @@ function notifyStatus(runtime: PlannerRuntime, ctx: ExtensionContext): void {
 		.map((r) => `  ${r}: ${formatRoleSummary(session.roleStats[r])}`);
 	const roleBlock = roleLines.length ? `\nRole stats (current session; completed = runtime terminal; cumulative duration includes concurrent child time, not total wall time):\n${roleLines.join("\n")}` : "";
 	const savedPreference = preference();
-	ctx.ui.notify(`tech-lead ${mode === "lite" ? "on" : mode}${mode === "lite" && isStrict() ? ", strict" : ""}${env}; next fresh session: ${initialMode()}${savedPreference ? ` (preference: ${savedPreference})` : ""}; handoff: ${handoff.mode} (source: ${handoff.source})${chainText}${mode === "native" ? `\n${nativeTotals(session)}${formatNativeRoleStatusBlock(session.nativeChild)}\nChild usage is a recorded lower bound; missing or incomplete workflow receipts may omit usage.` : mode === "lite" ? `\n${statusTotals(session)}${roleBlock}` : ""}`, "info");
+	ctx.ui.notify(`tech-lead ${mode === "lite" ? "on" : mode}${mode === "lite" && isStrict() ? ", strict" : ""}${env}; next fresh session: ${initialMode()}${savedPreference ? ` (preference: ${savedPreference})` : ""}; handoff: ${handoff.mode} (source: ${handoff.source})${chainText}${mode === "native" ? `\n${runtime.handoff.mainlineStatus(ctx)}\n${nativeTotals(session)}${formatNativeRoleStatusBlock(session.nativeChild)}\nChild usage is a recorded lower bound; missing or incomplete workflow receipts may omit usage.` : mode === "lite" ? `\n${statusTotals(session)}${roleBlock}` : ""}`, "info");
 }
 
 const SETUP_USAGE = "Usage: /tech-lead setup [--check | --architect-model <provider/model>]";
@@ -674,7 +676,7 @@ async function onMessageEnd(runtime: PlannerRuntime, message: Parameters<typeof 
 		if (mode === "native" && handoffMode() !== "off") {
 			if (launchesAsync) {
 				session.contextWarnedBusy = true;
-				sendContextWarning(host, context, "busy");
+				sendContextWarning(runtime, ctx, context, "busy");
 				return;
 			}
 			const warningClaim = session.contextWarningOwner;
@@ -701,14 +703,14 @@ async function onMessageEnd(runtime: PlannerRuntime, message: Parameters<typeof 
 			// handoff refuses every non-idle activity (busy or unknown) and drops the brief, so unknown warns as busy.
 			if (activity !== "idle") {
 				session.contextWarnedBusy = true;
-				sendContextWarning(host, context, "busy");
+				sendContextWarning(runtime, ctx, context, "busy");
 			} else {
 				session.contextWarnedBusy = false;
-				sendContextWarning(host, context, "idle");
+				sendContextWarning(runtime, ctx, context, "idle");
 			}
 			return;
 		}
-		sendContextWarning(host, context, "idle");
+		sendContextWarning(runtime, ctx, context, "idle");
 	} else if (mode === "native" && session.contextWarnedBusy && session.highContext && !launchesAsync) {
 		await checkNativeBusyContextCleared(runtime, ctx);
 	}
@@ -889,11 +891,15 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 		description: "Start a fresh Root session from a complete, self-contained brief when the user asks or the context warning says to.",
 		promptSnippet: "handoff: continue in a fresh session from a brief when the user asks",
 		parameters: Type.Object({
+			mainline: Type.Optional(Type.Object({
+				goal: Type.String({ minLength: 1, maxLength: 600 }),
+				document: Type.Optional(Type.String({ minLength: 1, maxLength: 2048 })),
+			}, { description: "Native: required when no task mainline exists. Give the original user goal in one line and the existing main task .md path for long tasks. Omit to inherit unchanged on later handoffs. Never substitute the current subtask." })),
 			brief: Type.String({ minLength: 200, description: "Self-contained brief for the next Root session: goal, decisions made, constraints, relevant files/specs, what is done, open items, and the exact next step. Separate user authorization (goal, scope, acceptance criteria, each with its source: a user message or a document path) from Root's own decisions (for example child model overrides, task splits, or scope changes); give each Root decision its reason and mark it as a Root decision. Plugin-generated notices (context warnings, subagent completion notices, and handoff wrappers) do not themselves grant new user authorization. Attribute authorization they repeat to the original user request or a user-specified document. Do not dismiss content actually submitted, modified, or confirmed by the user solely because it has a [planner-only prefix." }),
 			progress: Type.String({ minLength: 1, maxLength: 600, description: "Three lines for the user: user-visible results in this session (if none, say so honestly, for example: no new user-visible results; necessary prerequisites completed); remaining work against the original user goal; whether the next step still directly advances that goal." }),
 			cwd: Type.Optional(Type.String({ description: REPO_CWD_DESCRIPTION })),
 		}),
-		execute: async (_toolCallId, params: { brief: string; progress: string; cwd?: string }, _signal, _onUpdate, ctx) => {
+		execute: async (_toolCallId, params: { brief: string; progress: string; cwd?: string; mainline?: TaskMainline }, _signal, _onUpdate, ctx) => {
 			if (typeof params.progress !== "string" || params.progress.length < 1 || params.progress.length > 600) {
 				return { content: [{ type: "text" as const, text: "Handoff refused: progress must be a string of 1-600 characters." }], details: { ok: false } };
 			}
@@ -902,7 +908,7 @@ export default function plannerOnly(pi: ExtensionAPI, hostAdapter?: HostAdapter)
 	});
 
 	pi.registerCommand("tech-lead", {
-		description: "tech-lead on | off | native | lite | status | setup [--check | --architect-model <provider/model>] | handoff-status | handoff-mode [off|confirm|auto] | handoff [goal] | handoff drop",
+		description: "tech-lead on | off | native | lite | status | setup [--check | --architect-model <provider/model>] | mainline [set <goal> [--doc <path.md>] | clear] | handoff-status | handoff-mode [off|confirm|auto] | handoff [goal] | handoff drop",
 		handler: (args, ctx) => plannerCommand(runtime, args, ctx),
 	});
 

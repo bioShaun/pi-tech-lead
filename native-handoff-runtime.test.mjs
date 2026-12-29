@@ -55,7 +55,7 @@ async function fixture(t, count, invalidate) {
 		let calls = 0;
 		session.agent.streamFunction = () => {
 			const call = calls++ === 0 && index < briefs.length;
-			const content = call ? [{ type: "toolCall", id: `handoff-${index}`, name: "handoff", arguments: { brief: briefs[index], progress } }] : [{ type: "text", text: "offline response" }];
+			const content = call ? [{ type: "toolCall", id: `handoff-${index}`, name: "handoff", arguments: { brief: briefs[index], progress, ...(index === 0 ? { mainline: { goal: "Offline original objective" } } : {}) } }] : [{ type: "text", text: "offline response" }];
 			const message = { role: "assistant", content, api: model.api, provider: model.provider, model: model.id, usage: { input: 200000, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 200001, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: call ? "toolUse" : "stop", timestamp: Date.now() };
 			const stream = createAssistantMessageEventStream(); stream.push({ type: "start", partial: message }); stream.push({ type: "done", reason: message.stopReason, message }); return stream;
 		};
@@ -104,6 +104,7 @@ for (const invalidate of [undefined, "once", "every"]) for (const count of [1, 3
 		const entries = session.sessionManager.getEntries();
 		const messages = entries.filter(e => e.type === "message" && e.message.role === "user").map(e => JSON.stringify(e.message.content));
 		assert.equal(messages.filter(text => text.includes(briefs[i])).length, 1);
+		assert.ok(messages.some(text => text.includes("Mainline: Offline original objective")));
 		assert.ok(messages.some(text => text.includes(progress.replaceAll("\n", "\\n"))));
 		assert.ok(entries.some(e => e.type === "custom" && e.customType === "planner-only-mode" && e.data.mode === "native"));
 		assert.match(statuses.get(session), /^tech-lead: native\b/);

@@ -634,7 +634,7 @@ try {
 		process.env.PI_PLANNER_ONLY_HANDOFF = "auto";
 		check.branch([chainEntry(2)]);
 		await check.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 200000, output: 0 } } }, check.ctx);
-		assert.equal((await check.tools.get("handoff").execute(`root-${outcome}`, { brief, progress }, undefined, undefined, check.ctx)).details.ok, true);
+		assert.equal((await check.tools.get("handoff").execute(`root-${outcome}`, { brief, progress, mainline: { goal: "Preserve the source task" } }, undefined, undefined, check.ctx)).details.ok, true);
 		const dispatch = check.commands.get("tech-lead").handler("handoff", check.ctx);
 		await started.promise;
 		assert.deepEqual(chainWrites(check).map(entry => entry.data.count), [2], "session_start inherits the source chain before delivery");
@@ -658,7 +658,7 @@ try {
 		process.env.PI_PLANNER_ONLY_HANDOFF = "auto";
 		check.branch([chainEntry(2)]);
 		await check.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 200000, output: 0 } } }, check.ctx);
-		await check.tools.get("handoff").execute(`user-input-${outcome}`, { brief, progress }, undefined, undefined, check.ctx);
+		await check.tools.get("handoff").execute(`user-input-${outcome}`, { brief, progress, mainline: { goal: "Preserve the source task" } }, undefined, undefined, check.ctx);
 		const dispatch = check.commands.get("tech-lead").handler("handoff", check.ctx);
 		await started.promise;
 		await check.handlers.get("input")({ type: "input", text: "new user input", source: "interactive" }, check.ctx);
@@ -680,7 +680,7 @@ try {
 	process.env.PI_PLANNER_ONLY_HANDOFF = "auto";
 	newPending.branch([chainEntry(2)]);
 	await newPending.handlers.get("message_end")({ message: { role: "assistant", usage: { input: 200000, output: 0 } } }, newPending.ctx);
-	await newPending.tools.get("handoff").execute("old-root", { brief, progress }, undefined, undefined, newPending.ctx);
+	await newPending.tools.get("handoff").execute("old-root", { brief, progress, mainline: { goal: "Preserve the source task" } }, undefined, undefined, newPending.ctx);
 	const oldDispatch = newPending.commands.get("tech-lead").handler("handoff", newPending.ctx);
 	await newPendingStarted.promise;
 	await newPending.commands.get("tech-lead").handler("handoff drop", newPending.ctx);

@@ -71,6 +71,8 @@ The four specialists are not a pipeline. Most tasks use one or two of them.
 | `/tech-lead status` | Session totals, per-role shares, handoff mode and chain length, and the effective configuration. |
 | `/tech-lead setup [--check \| --architect-model <provider/model>]` | Inspect (`--check`), or back up and configure `reviewer` and `architect`. Also `node <installed-dir>/scripts/setup-native.mjs`. |
 | `/tech-lead handoff [goal]` | Ask Root to write a brief and continue in a fresh session. `handoff drop` discards a retained brief. |
+| `/tech-lead mainline` | Show the current branch's task goal and optional Markdown path. Native records them at the first handoff and carries them forward unchanged. |
+| `/tech-lead mainline set <goal> [--doc <path.md>]` | Set or replace the goal while idle. Use `/tech-lead mainline clear` to start another task. |
 | `/tech-lead handoff-status` | Are subagents `idle`, `busy`, or `unknown`? |
 | `/tech-lead handoff-mode [off\|confirm\|auto]` | View or persist the handoff mode. |
 

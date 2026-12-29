@@ -11,6 +11,7 @@ process.env.PI_PLANNER_ONLY_HANDOFF = "auto";
 delete process.env.PI_SUBAGENT_CHILD;
 const { default: plannerOnly } = await import("./index.ts");
 const brief = "Preserve the source session work and next action. ".repeat(8);
+const mainline = { goal: "Complete the original user task", document: ".scratch/task/README.md" };
 const progress = "Completed: setup.\nRemaining: work.\nNext: continue work.";
 const status = { text: "", details: {}, fleet: { version: 1, entries: [], totalActive: 0, omitted: 0 }, asyncSnapshot: { kind: "pi-subagents.async-status-snapshot", version: 1, generatedAt: 1, caps: { maxRuns: 20, maxChildrenPerNode: 8, maxDepth: 3, maxStringLength: 160, maxSerializedBytes: 32768 }, runs: [], omitted: { runs: 0, children: 0, byteLimitExceeded: false } } };
 
@@ -66,7 +67,71 @@ async function ready() {
 	await h.commands.get("tech-lead").handler("handoff", h.ctx);
 	return h;
 }
-const schedule = h => h.tools.get("handoff").execute("native", { brief, progress }, undefined, undefined, h.ctx);
+const schedule = h => h.tools.get("handoff").execute("native", { brief, progress, mainline }, undefined, undefined, h.ctx);
+const submit = (h, task) => h.tools.get("handoff").execute("task", { brief, progress, mainline: task }, undefined, undefined, h.ctx);
+const command = (h, text) => h.commands.get("tech-lead").handler(text, h.ctx);
+
+test("first Native handoff validates the mainline before consuming the request", async () => {
+	const h = await ready();
+	for (const task of [undefined, null, {}, { goal: "  " }, { goal: "a\nb" }, { goal: "x".repeat(601) }, { goal: "ok", document: "bad.txt" }]) {
+		assert.match((await submit(h, task)).content[0].text, /refused: supply mainline/);
+	}
+	assert.equal((await submit(h, { goal: "短任务" })).details.ok, true);
+	await command(h, "mainline clear");
+	assert.match(h.notices.at(-1), /pending handoff/);
+	await command(h, "handoff");
+	assert.match(h.sent[0], /Mainline: 短任务/);
+});
+
+test("ten replacements preserve the exact goal and document despite user turns", async () => {
+	const h = await ready();
+	for (let i = 0; i < 10; i++) {
+		if (i) {
+			await h.handlers.get("input")({ source: "interactive", text: "继续" }, h.ctx);
+			await command(h, "handoff");
+			for (const changed of [{ ...mainline, goal: "side task" }, { goal: mainline.goal }]) {
+				assert.match((await submit(h, changed)).content[0].text, /inherit it unchanged/);
+			}
+		}
+		assert.equal((await submit(h, i === 0 ? mainline : undefined)).details.ok, true);
+		await command(h, "handoff");
+		const transfer = h.branch().find(e => e.customType === "planner-only-handoff-transfer");
+		assert.deepEqual(transfer.data.pending.mainline, mainline);
+		assert.ok(h.sent[i].includes(`Mainline: ${mainline.goal}\nDocument: ${mainline.document}`));
+		assert.ok(h.sent[i].indexOf(mainline.goal) < h.sent[i].indexOf(progress));
+	}
+});
+
+test("explicit mainline changes follow the active branch, clear survives resume and old transfers need a goal", async () => {
+	const h = await ready();
+	await schedule(h);
+	await command(h, "handoff");
+	const length = h.branch().length;
+	await command(h, "mainline set New objective --doc docs/long goal.md");
+	await command(h, "status");
+	assert.match(h.notices.at(-1), /Mainline: New objective\nDocument: docs\/long goal.md/);
+	await command(h, "mainline clear");
+	await h.handlers.get("session_start")({ reason: "resume" }, h.ctx);
+	await command(h, "mainline");
+	assert.equal(h.notices.at(-1), "Mainline: unset");
+	h.branch().splice(length);
+	await command(h, "mainline");
+	assert.ok(h.notices.at(-1).includes(mainline.goal));
+	const transfer = h.branch().find(e => e.customType === "planner-only-handoff-transfer").data;
+	const { transferOf } = await import("./handoff.ts");
+	transfer.pending.mainline = { goal: " " };
+	assert.equal(transferOf(transfer), undefined);
+	delete transfer.pending.mainline;
+	assert.equal(transferOf(transfer).pending.brief, brief);
+	await command(h, "handoff");
+	assert.equal((await submit(h)).details.ok, false);
+	await command(h, "mainline set Updated goal");
+	assert.equal((await submit(h)).details.ok, true);
+	await command(h, "handoff");
+	assert.match(h.sent.at(-1), /Mainline: Updated goal/);
+	const independent = await ready();
+	assert.equal((await submit(independent)).details.ok, false);
+});
 const data = patch => ({ version: 1, success: true, data: { ...status, ...patch } });
 
 test("Native tools and context warning", async () => {
@@ -253,6 +318,39 @@ test("Native failed dispatch brief is replaced by a new brief", async () => {
 	await h.commands.get("tech-lead").handler("handoff", h.ctx);
 	assert.ok(h.sent.at(-1).includes(fresh));
 	assert.ok(!h.sent.at(-1).includes(brief));
+});
+
+test("Native confirm shows the branch goal in the context warning, notice and editor", async () => {
+	process.env.PI_PLANNER_ONLY_HANDOFF = "confirm";
+	try {
+		const h = harness();
+		await h.handlers.get("session_start")({ reason: "new" }, h.ctx);
+		await command(h, "mainline set Original goal");
+		await highContextTurn(h);
+		assert.ok(h.notices.some(n => n.customType === "planner-only-context" && n.content.includes("Mainline: Original goal")));
+		assert.equal((await submit(h)).details.ok, true);
+		await command(h, "handoff");
+		assert.match(h.editor[0], /Mainline: Original goal/);
+		assert.ok(h.notices.some(n => typeof n === "string" && n.includes("Handoff ready") && n.includes("Original goal")));
+	} finally { process.env.PI_PLANNER_ONLY_HANDOFF = "auto"; }
+});
+
+test("Native refuses stale mainlines during admission and dispatch", async () => {
+	for (const stage of ["admission", "dispatch"]) {
+		const h = await ready();
+		await command(h, "mainline set Source task");
+		const invalidate = () => h.branch().push({ type: "custom", customType: "planner-only-mainline", data: { version: 1, mainline: null } });
+		const scheduled = submit(h);
+		if (stage === "admission") invalidate();
+		assert.equal((await scheduled).details.ok, stage === "dispatch");
+		if (stage === "dispatch") {
+			h.onGit(invalidate);
+			await command(h, "handoff");
+		}
+		assert.equal(h.calls(), 0);
+		await command(h, "mainline");
+		assert.equal(h.notices.at(-1), "Mainline: unset");
+	}
 });
 
 test("Native user initiated confirm sends automatically", async () => {

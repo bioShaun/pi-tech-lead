@@ -63,7 +63,11 @@ When Root's context crosses `PI_PLANNER_ONLY_CONTEXT_WARN_TOKENS` (default `1500
 
 In `confirm` and `auto` handoff modes the warning is busy-aware: if subagents are still active it tells Root **not** to call `handoff` yet, and emits one idle reminder once the running children finish.
 
-`handoff({brief, progress, cwd?})` requires a `progress` field of 1–600 characters covering user-visible results, remaining work, and whether the next step still advances the original goal. The brief must be self-contained and at least 200 characters.
+`handoff({brief, progress, mainline?, cwd?})` requires a `progress` field of 1–600 characters covering user-visible results, remaining work, and whether the next step still advances the original goal. The brief must be self-contained and at least 200 characters.
+
+**Task mainline.** When the branch has no mainline (including older sessions), supply `mainline: { goal: "Preserve the user's objective across session changes", document: ".scratch/handoff/README.md" }`. Use a one-line goal (1–600 characters); omit `document` for short tasks. For longer work, reference the existing task Markdown file. The plugin carries the path verbatim. The next Root should read it before continuing, report an unavailable file and avoid guessing acceptance criteria. The summary grants no additional authorization.
+
+Later calls can omit `mainline`. Native rejects changes through the tool. Ordinary messages, the auto limit, and `handoff drop` leave the branch's goal intact. `/tech-lead status` and `/tech-lead mainline` show it. While idle with no pending delivery, use `/tech-lead mainline set <goal> [--doc <path.md>]` to replace both fields or `/tech-lead mainline clear` before starting a different task. `/tech-lead handoff [goal]` supplies next-step guidance only.
 
 Handoff modes:
 
